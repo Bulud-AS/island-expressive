@@ -25,6 +25,16 @@ import java.util.concurrent.Executor;
 /** Shell-only Binder capability. Accepts only the installed Island UID and supported operations. */
 public final class StatusBarBridge {
     private static final Set<String> KEEP = new HashSet<>(Arrays.asList("clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery"));
+    private static final List<String> FALLBACK_SLOTS = Arrays.asList(
+        "alarm_clock", "alarm", "rotate", "headset", "earphone", "data_saver", "ime",
+        "sync_failing", "sync_active", "nfc", "felica_lock", "tty", "speakerphone",
+        "secure", "managed_profile", "cast", "vpn", "bluetooth", "camera", "microphone",
+        "location", "mute", "vibrate", "volume", "zen", "network_speed", "networkspeed",
+        "speed", "active_stylus", "ims", "volte", "vowifi", "hd", "5g", "signal",
+        "ethernet", "hotspot", "airplane", "sensors_off", "eyes_protect", "eye_comfort",
+        "power_saver", "do_not_disturb", "battery_percent",
+        "clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery"
+    );
     private static final Uri URI = Uri.parse("content://jp.bulud.island.statusbar/control");
     private static volatile ContentResolver appResolver;
     private static Object activityManager;
@@ -121,6 +131,30 @@ public final class StatusBarBridge {
         Bundle args = new Bundle(); args.putString("value", value); args.putInt("_user", 0);
         resolver.call(Uri.parse("content://settings"), "PUT_secure", "icon_blacklist", args);
     }
+    private static void applyDisable(Object manager, Method disable, Method disableForUser, int flags, Binder token) {
+        if (manager == null) return;
+        if (disable != null) {
+            try {
+                disable.invoke(manager, flags, token, "com.android.shell");
+                return;
+            } catch (Exception ignored) { }
+        }
+        if (disableForUser != null) {
+            try {
+                disableForUser.invoke(manager, flags, token, "com.android.shell", 0);
+            } catch (Exception ignored) { }
+        }
+    }
+    private static List<String> loadStatusIconSlots() {
+        LinkedHashSet<String> all = new LinkedHashSet<>(FALLBACK_SLOTS);
+        try {
+            for (String raw : run("cmd", "statusbar", "get-status-icons").split("\\r?\\n")) {
+                String slot = raw.trim();
+                if (slot.matches("[a-zA-Z0-9_]+")) all.add(slot);
+            }
+        } catch (Exception ignored) { }
+        return new ArrayList<>(all);
+    }
     private static ContentResolver resolverFor(Context context, String authority) throws Exception {
         IBinder lifetime = new Binder();
         Object holder = externalProvider.invoke(activityManager, authority, 0, lifetime, "Island-statusbar");
@@ -163,11 +197,21 @@ public final class StatusBarBridge {
         externalProvider = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class);
         final ContentResolver settings = resolverFor(shellContext, "settings");
         appResolver = resolverFor(shellContext, "jp.bulud.island.statusbar");
-        IBinder service = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "statusbar");
-        final Object manager = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub").getMethod("asInterface", IBinder.class).invoke(null, service);
-        final Method disable = Class.forName("com.android.internal.statusbar.IStatusBarService").getMethod("disable", int.class, IBinder.class, String.class);
+        Object statusBarManager = null;
+        Method disableMethod = null;
+        Method disableForUserMethod = null;
+        try {
+            IBinder service = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "statusbar");
+            Class<?> statusBarIface = Class.forName("com.android.internal.statusbar.IStatusBarService");
+            statusBarManager = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub").getMethod("asInterface", IBinder.class).invoke(null, service);
+            try { disableMethod = statusBarIface.getMethod("disable", int.class, IBinder.class, String.class); } catch (Exception ignored) { }
+            try { disableForUserMethod = statusBarIface.getMethod("disableForUser", int.class, IBinder.class, String.class, int.class); } catch (Exception ignored) { }
+        } catch (Exception ignored) { }
+        final Object manager = statusBarManager;
+        final Method disable = disableMethod;
+        final Method disableForUser = disableForUserMethod;
         final Binder token = new Binder();
-        final List<String> slots = Arrays.asList(run("cmd", "statusbar", "get-status-icons").split("\\r?\\n"));
+        final List<String> slots = loadStatusIconSlots();
         final int[] mode = { 0 };
         final String[] original = { null };
         final Binder bridge = new Binder() {
@@ -316,6 +360,35 @@ public final class StatusBarBridge {
                     reply.writeInt(sent ? 1 : 0);
                     return true;
                 }
+                if (code == 7) {
+                    data.enforceInterface("jp.bulud.island.STATUS_BAR");
+                    final boolean revokePermission = data.readInt() != 0;
+                    long identity = Binder.clearCallingIdentity();
+                    boolean revoked = false;
+                    synchronized (token) {
+                        try {
+                            applyDisable(manager, disable, disableForUser, 0, token);
+                            if (mode[0] != 0) writeIcons(settings, original[0]);
+                            mode[0] = 0;
+                        } catch (Exception ignored) { }
+                        if (revokePermission) {
+                            try {
+                                run("pm", "revoke", "jp.bulud.island", "android.permission.WRITE_SECURE_SETTINGS");
+                                revoked = true;
+                            } catch (Exception ignored) { }
+                            try { new File("/data/local/tmp/island-statusbar.jar").delete(); } catch (Exception ignored) { }
+                            try { new File("/data/local/tmp/island-statusbar.log").delete(); } catch (Exception ignored) { }
+                        }
+                    }
+                    Binder.restoreCallingIdentity(identity);
+                    reply.writeNoException();
+                    reply.writeInt(revoked ? 1 : 0);
+                    new Thread(() -> {
+                        try { Thread.sleep(80); } catch (InterruptedException ignored) { }
+                        System.exit(0);
+                    }, "Island-shutdown").start();
+                    return true;
+                }
                 if (code != 1) return false;
                 data.enforceInterface("jp.bulud.island.STATUS_BAR");
                 final int nextMode = data.readInt(); // 0 = show, 1 = trim (keep clock/wifi/mobile/battery), 2 = hide all
@@ -327,10 +400,15 @@ public final class StatusBarBridge {
                         int disableFlags = nextMode == 2
                             ? (0x00020000 | 0x00100000 | 0x00800000)
                             : 0x00020000;
-                        disable.invoke(manager, disableFlags, token, "com.android.shell");
+                        applyDisable(manager, disable, disableForUser, disableFlags, token);
                         mode[0] = nextMode;
                         LinkedHashSet<String> blocked = new LinkedHashSet<>();
-                        if (original[0] != null) blocked.addAll(Arrays.asList(original[0].split(",")));
+                        if (original[0] != null) {
+                            for (String part : original[0].split(",")) {
+                                String trimmed = part.trim();
+                                if (!trimmed.isEmpty()) blocked.add(trimmed);
+                            }
+                        }
                         for (String slot : slots) if (slot.matches("[a-zA-Z0-9_]+")) blocked.add(slot);
                         if (nextMode == 2) {
                             blocked.addAll(KEEP);
@@ -340,27 +418,33 @@ public final class StatusBarBridge {
                         blocked.remove("");
                         writeIcons(settings, String.join(",", blocked));
                     } else {
-                        disable.invoke(manager, 0, token, "com.android.shell");
+                        applyDisable(manager, disable, disableForUser, 0, token);
                         if (mode[0] != 0) writeIcons(settings, original[0]);
                         mode[0] = 0;
                     }
-                    appResolver.call(URI, "applied", null, null);
+                    Bundle applied = new Bundle();
+                    applied.putInt("mode", mode[0]);
+                    appResolver.call(URI, "applied", null, applied);
                 } catch (Exception e) { System.err.println("Icon update: " + e.getClass().getSimpleName() + ": " + e.getMessage()); }
                 finally { Binder.restoreCallingIdentity(identity); } }
                 return true;
             }
         };
-        final Bundle registration = new Bundle(); registration.putBinder("bridge", bridge);
-        registration.putInt("protocol", 3);
         new Thread(() -> {
             for (;;) {
                 try {
+                    Bundle registration = new Bundle();
+                    registration.putBinder("bridge", bridge);
+                    registration.putInt("protocol", 4);
+                    int currentMode;
+                    synchronized (token) { currentMode = mode[0]; }
+                    registration.putInt("mode", currentMode);
                     Bundle result = appResolver.call(URI, "attach", null, registration);
                     if (result == null) throw new DeadObjectException();
                 }
                 catch (Exception e) {
                     System.err.println("Registration: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-                    synchronized (token) { try { if (mode[0] != 0) { disable.invoke(manager, 0, token, "com.android.shell"); writeIcons(settings, original[0]); mode[0] = 0; } } catch (Exception ignored) { } }
+                    synchronized (token) { try { if (mode[0] != 0) { applyDisable(manager, disable, disableForUser, 0, token); writeIcons(settings, original[0]); mode[0] = 0; } } catch (Exception ignored) { } }
                     try { appResolver = resolverFor(shellContext, "jp.bulud.island.statusbar"); } catch (Exception ignored) { }
                 }
                 try { Thread.sleep(1000); } catch (InterruptedException ignored) { return; }

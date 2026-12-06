@@ -33,6 +33,8 @@ internal data class LocalAdbState(
 
 /** Simple on-device wireless ADB client for launching the status-bar bridge. */
 internal object LocalAdb {
+    private const val AutoEnableWirelessPreference = "adb_auto_enable_wireless"
+    private const val DisconnectedPreference = "adb_manually_disconnected"
     private val mutable = MutableStateFlow(LocalAdbState())
     val state = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,16 +89,82 @@ internal object LocalAdb {
     fun isPaired(context: Context): Boolean =
         mutable.value.paired || context.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean("adb_paired", false)
 
+    fun hasWriteSecureSettings(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+    fun isAutoEnableWirelessEnabled(context: Context): Boolean =
+        context.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean(AutoEnableWirelessPreference, false)
+
+    fun setAutoEnableWirelessEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("island", Context.MODE_PRIVATE)
+            .edit().putBoolean(AutoEnableWirelessPreference, enabled).apply()
+    }
+
+    private fun isManuallyDisconnected(context: Context): Boolean =
+        context.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean(DisconnectedPreference, false)
+
+    private fun setManuallyDisconnected(context: Context, disconnected: Boolean) {
+        context.getSharedPreferences("island", Context.MODE_PRIVATE)
+            .edit().putBoolean(DisconnectedPreference, disconnected).apply()
+    }
+
     private fun setPaired(context: Context, paired: Boolean) {
         context.getSharedPreferences("island", Context.MODE_PRIVATE).edit().putBoolean("adb_paired", paired).apply()
         mutable.value = mutable.value.copy(paired = paired)
     }
 
-    fun resetPairing(context: Context) {
+    /** Temporary disconnect: stops the bridge and restores the status bar while keeping pairing & keys for easy reconnect. */
+    fun disconnectBridge(context: Context) {
+        val appContext = context.applicationContext
         cancel()
-        setPaired(context, false)
-        mutable.value = LocalAdbState(paired = false, message = "未ペアリング")
+        setManuallyDisconnected(appContext, true)
+        scope.launch {
+            operation.withLock {
+                StatusBarControl.shutdownBridge(appContext, revokePermission = false)
+                StatusBarControl.restore(appContext)
+                mutable.value = LocalAdbState(
+                    paired = isPaired(appContext),
+                    message = "一時的に切断しました（再接続できます）",
+                )
+            }
+        }
     }
+
+    /** Full unlink: stops the bridge, revokes WRITE_SECURE_SETTINGS when possible, removes ADB keys, and clears opt-in prefs. */
+    fun unlinkCompletely(context: Context) {
+        val appContext = context.applicationContext
+        stopDiscovery()
+        activeJob?.cancel()
+        activeJob = null
+        autoConnectJob?.cancel()
+        autoConnectJob = null
+        setAutoEnableWirelessEnabled(appContext, false)
+        setManuallyDisconnected(appContext, false)
+        mutable.value = mutable.value.copy(busy = true, message = "ADB連携を完全に解除中…", errorType = "")
+        scope.launch {
+            operation.withLock {
+                StatusBarControl.restore(appContext)
+                val (_, revokedViaBridge) = StatusBarControl.shutdownBridge(appContext, revokePermission = true)
+                StatusBarControl.restore(appContext)
+                runCatching { manager?.disconnect() }
+                manager = null
+                identityReady = false
+                AdbIdentity.clear(File(appContext.noBackupFilesDir, "adb"))
+                setPaired(appContext, false)
+                val stillHasSecure = !revokedViaBridge && hasWriteSecureSettings(appContext)
+                mutable.value = LocalAdbState(
+                    paired = false,
+                    message = if (stillHasSecure) {
+                        "鍵を削除しました。ブリッジ未接続のため、WRITE_SECURE_SETTINGSは開発者オプションの「USBデバッグの承認を取り消す」または再接続後に取り消せます"
+                    } else {
+                        "ADB連携と認証鍵・権限をすべて解除しました"
+                    },
+                )
+            }
+        }
+    }
+
+    fun resetPairing(context: Context) = unlinkCompletely(context)
 
     fun isWifiConnected(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -109,8 +177,9 @@ internal object LocalAdb {
     }.getOrNull()
 
     fun enableWirelessDebuggingIfPermitted(context: Context): Boolean {
+        if (!isAutoEnableWirelessEnabled(context)) return false
         if (wirelessEnabled(context) == true) return true
-        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+        if (!hasWriteSecureSettings(context)) {
             return false
         }
         val devOn = runCatching {
@@ -172,6 +241,7 @@ internal object LocalAdb {
             return
         }
         runOperation(context, "ペアリング中…", finished) {
+            setManuallyDisconnected(context, false)
             check(manager(context).pair("127.0.0.1", port!!, code)) { "コードを確認してやり直してください" }
             currentCoroutineContext().ensureActive()
             setPaired(context, true)
@@ -182,6 +252,7 @@ internal object LocalAdb {
     }
 
     fun connect(context: Context, port: Int? = null) {
+        setManuallyDisconnected(context, false)
         mutable.value = mutable.value.copy(paired = isPaired(context))
         enableWirelessDebuggingIfPermitted(context)
         val waitingForWireless = wirelessEnabled(context) == false
@@ -194,7 +265,7 @@ internal object LocalAdb {
     fun autoConnect(context: Context) {
         if (Build.VERSION.SDK_INT < 30) return
         val appContext = context.applicationContext
-        if (!isPaired(appContext) || StatusBarControl.hasBluetoothMetadataBridge) return
+        if (!isPaired(appContext) || isManuallyDisconnected(appContext) || StatusBarControl.hasStatusBarSyncBridge) return
         if (mutable.value.busy || operation.isLocked || autoConnectJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastAutoConnectAt < 10_000L) return
@@ -206,7 +277,7 @@ internal object LocalAdb {
             if (wirelessEnabled(appContext) == false) return@launch
             if (!wasWirelessOn) delay(700)
             operation.withLock {
-                if (StatusBarControl.hasBluetoothMetadataBridge) return@withLock
+                if (StatusBarControl.hasStatusBarSyncBridge) return@withLock
                 mutable.value = mutable.value.copy(busy = true, paired = true, message = "自動接続中…", errorType = "", complete = false)
                 try {
                     startBridge(appContext, null, 12000)
@@ -301,7 +372,7 @@ internal object LocalAdb {
         currentCoroutineContext().ensureActive()
         mutable.value = mutable.value.copy(message = "ADBを確認中…")
         check(shell(connection, "id -u").trim() == "2000") { "同じ端末のADBではありません" }
-        if (!StatusBarControl.hasBluetoothMetadataBridge) {
+        if (!StatusBarControl.hasStatusBarSyncBridge) {
             mutable.value = mutable.value.copy(message = "ブリッジを起動中…")
             val uid = Process.myUid()
             val processes = shell(
@@ -318,7 +389,7 @@ internal object LocalAdb {
             check(result.contains("ISLAND_BRIDGE_STARTED")) { "連携の起動を確認できませんでした" }
         }
         repeat(40) {
-            if (StatusBarControl.hasBluetoothMetadataBridge) return
+            if (StatusBarControl.hasStatusBarSyncBridge) return
             delay(100)
         }
         error("ブリッジが応答しませんでした")

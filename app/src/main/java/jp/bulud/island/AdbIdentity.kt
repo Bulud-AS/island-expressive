@@ -41,4 +41,13 @@ internal class AdbIdentity(directory: File) {
         key = store.getKey("island", password) as PrivateKey
         certificate = store.getCertificate("island") as X509Certificate
     }
+    companion object {
+        fun clear(directory: File): Boolean {
+            val primary = File(directory, "identity.p12")
+            val temporary = File(directory, "identity.tmp")
+            val okPrimary = !primary.exists() || primary.delete()
+            val okTemp = !temporary.exists() || temporary.delete()
+            return okPrimary && okTemp
+        }
+    }
 }

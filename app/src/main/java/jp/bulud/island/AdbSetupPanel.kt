@@ -54,6 +54,8 @@ internal fun LocalAdbPanel() {
     var pairingCode by remember { mutableStateOf("") }
     var connectionPort by remember { mutableStateOf("") }
     var wireless by remember { mutableStateOf(LocalAdb.wirelessEnabled(context)) }
+    var autoEnableWireless by remember { mutableStateOf(LocalAdb.isAutoEnableWirelessEnabled(context)) }
+    var confirmUnlink by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(state.pairingPort) {
@@ -121,8 +123,33 @@ internal fun LocalAdbPanel() {
 
             when {
                 island.statusBarConnected -> {
-                    TextButton(onClick = { LocalAdb.resetPairing(context) }, shapes = ButtonDefaults.shapes()) {
-                        Text("再ペアリング")
+                    SegmentedSwitchItem(
+                        title = "ワイヤレスデバッグを自動でオンにする",
+                        description = "Wi-Fi接続中に自動で再連携するため、ワイヤレスデバッグを自動で有効化します",
+                        checked = autoEnableWireless,
+                        onCheckedChange = {
+                            autoEnableWireless = it
+                            LocalAdb.setAutoEnableWirelessEnabled(context, it)
+                        },
+                        index = 0,
+                        count = 1,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = { LocalAdb.disconnectBridge(context) },
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        ) { Text("一時的に切断") }
+                        OutlinedButton(
+                            onClick = { confirmUnlink = true },
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        ) { Text("連携を完全解除") }
                     }
                 }
 
@@ -211,6 +238,17 @@ internal fun LocalAdbPanel() {
                     }
                     if (showAdvanced) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SegmentedSwitchItem(
+                                title = "ワイヤレスデバッグを自動でオンにする",
+                                description = "明示的にオンにした場合のみ、再接続時に自動で有効化します",
+                                checked = autoEnableWireless,
+                                onCheckedChange = {
+                                    autoEnableWireless = it
+                                    LocalAdb.setAutoEnableWirelessEnabled(context, it)
+                                },
+                                index = 0,
+                                count = 1,
+                            )
                             OutlinedTextField(
                                 value = connectionPort,
                                 onValueChange = { connectionPort = it.filter(Char::isDigit).take(5) },
@@ -220,11 +258,11 @@ internal fun LocalAdbPanel() {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedButton(
-                                onClick = { LocalAdb.resetPairing(context) },
+                                onClick = { confirmUnlink = true },
                                 shapes = ButtonDefaults.shapes(),
                                 enabled = !state.busy,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("ペアリングをやり直す") }
+                            ) { Text("連携を完全に解除（鍵と権限を削除）") }
                         }
                     }
                 }
@@ -239,7 +277,26 @@ internal fun LocalAdbPanel() {
             }
             if (state.errorType.isNotEmpty()) {
                 Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            } else if (!state.busy && state.message.isNotBlank() && state.message != "未接続" && state.message != "連携中") {
+                Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    if (confirmUnlink) {
+        AlertDialog(
+            onDismissRequest = { confirmUnlink = false },
+            title = { Text("ADB連携を完全に解除しますか？") },
+            text = { Text("ステータスバーを復元し、ADBブリッジを停止して認証鍵とWRITE_SECURE_SETTINGS権限を削除します。次回利用時は再ペアリングが必要です。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUnlink = false
+                    autoEnableWireless = false
+                    LocalAdb.unlinkCompletely(context)
+                }) { Text("完全に解除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnlink = false }) { Text("キャンセル") }
+            },
+        )
     }
 }

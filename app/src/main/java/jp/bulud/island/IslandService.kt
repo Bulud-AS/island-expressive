@@ -57,16 +57,24 @@ class IslandService : Service() {
     private lateinit var statusBar: StatusBarControl
     private var player: MediaPlayer? = null
     private var visualizer: Visualizer? = null
+    @Volatile private var visualizerAnalyzer: SpectrumAnalyzer? = null
     private var fftJob: Job? = null
+    private var visualizerPollJob: Job? = null
     @Volatile private var visualizerUsesRms = false
     @Volatile private var visualizerVolumeDb = 0f
     @Volatile private var visualizerSoftwareVolume = true
+    @Volatile private var lastSpectrumVolumeIndex = -1
+    @Volatile private var lastSpectrumDeviceType = -1
     @Volatile private var visualizerRmsMb: Int? = null
     @Volatile private var visualizerRmsStatus = Visualizer.SUCCESS
+    private val captureLock = Any()
     private var projection: MediaProjection? = null
+    private var activeProjectionCallback: MediaProjection.Callback? = null
     private var record: AudioRecord? = null
+    private var recordReleased = AtomicBoolean(true)
     private val capturing = AtomicBoolean(false)
     private var captureThread: Thread? = null
+    @Volatile private var captureGeneration = 0L
     private var focus: AudioFocusRequest? = null
     private var localSession: android.media.session.MediaSession? = null
     private var lastGlobalAttempt = 0L
@@ -97,9 +105,6 @@ class IslandService : Service() {
             bluetoothConnections.audioRemoved(removedDevices)
             changed(removedDevices)
         }
-    }
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() { stopCapture(); IslandBus.update { it.copy(message = "音声取得が終了しました。再開するにはもう一度許可してください。") } }
     }
     private val noisy = object : BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if (player?.isPlaying == true) toggle() } }
     private val volumeReceiver = object : BroadcastReceiver() {
@@ -513,6 +518,10 @@ class IslandService : Service() {
     internal fun onBluetoothPermissionGranted() {
         bluetoothConnections.showAlreadyConnectedAudio()
     }
+    internal fun onAudioPermissionGranted() {
+        main.removeCallbacks(refreshAudioRoute)
+        main.post(refreshAudioRoute)
+    }
     internal fun onHostActivityTransition() {
         overlay?.cancelInputGesture()
         overlay?.collapse("hostActivity", SystemClock.uptimeMillis())
@@ -668,30 +677,51 @@ class IslandService : Service() {
 
     private fun refreshSpectrumVolume() {
         val audio = getSystemService(AudioManager::class.java)
+        var volumeIndex = -1
+        var deviceType = -1
         val result = runCatching {
             val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            volumeIndex = index
             if (index == 0 || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Pair(Float.NEGATIVE_INFINITY, true)
             else if (Build.VERSION.SDK_INT >= 33) {
                 val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
                 val device = audio.getAudioDevicesForAttributes(attributes).firstOrNull()
                 if (device == null) Pair(0f, true)
                 else {
+                    deviceType = device.type
                     val isBluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-                    Pair(audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, device.type), !isBluetooth)
+                    val db = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, device.type)
+                    Pair(if (db.isFinite()) db else 0f, !isBluetooth)
                 }
             } else Pair(0f, true)
         }.getOrDefault(Pair(0f, true))
+        val routeOrVolumeChanged = (volumeIndex >= 0 && volumeIndex != lastSpectrumVolumeIndex) ||
+            (deviceType != lastSpectrumDeviceType)
+        if (volumeIndex >= 0) lastSpectrumVolumeIndex = volumeIndex
+        lastSpectrumDeviceType = deviceType
         visualizerVolumeDb = result.first
         visualizerSoftwareVolume = result.second
+        if (routeOrVolumeChanged) visualizerAnalyzer?.resetReference()
+    }
+
+    private fun fftHasSignal(fft: ByteArray): Boolean {
+        var i = 2
+        while (i + 1 < fft.size) {
+            if (kotlin.math.abs(fft[i].toInt()) > 2 || kotlin.math.abs(fft[i + 1].toInt()) > 2) return true
+            i += 2
+        }
+        return false
     }
 
     private fun attachVisualizer(session: Int) {
         val generation = ++visualizerGeneration
         fftJob?.cancel()
+        visualizerPollJob?.cancel()
         val revision = IslandBus.state.value.mediaRevision
         visualizer?.release(); visualizer = null
+        visualizerAnalyzer = null
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             IslandBus.update { it.copy(source = "音声解析の許可が必要", message = "音声解析を許可するとスペクトラムが動きます。") }; return
         }
@@ -699,43 +729,90 @@ class IslandService : Service() {
             scope.launch(Dispatchers.IO) { refreshSpectrumVolume() }
             visualizerRmsMb = null
             val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
+            visualizerAnalyzer = analyzer
             val measurement = Visualizer.MeasurementPeakRms()
             var frames = 0; var lastRate = SystemClock.elapsedRealtime()
-            visualizer = Visualizer(session).apply {
+            var stuckSilentRmsFrames = 0
+            val receivedCallback = AtomicBoolean(false)
+            fun processFft(v: Visualizer?, data: ByteArray, sampleRateHz: Int) {
+                if (generation != visualizerGeneration) return
+                visualizerRmsStatus = if (visualizerUsesRms && v != null) {
+                    runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
+                } else Visualizer.ERROR_INVALID_OPERATION
+                val rms = if (visualizerUsesRms && visualizerRmsStatus == Visualizer.SUCCESS) measurement.mRms else null
+                visualizerRmsMb = rms
+                val rmsBroken = visualizerUsesRms && (
+                    rms == null ||
+                        (rms <= -9000 && fftHasSignal(data) && ++stuckSilentRmsFrames >= 4)
+                    )
+                if (rms != null && rms > -9000) stuckSilentRmsFrames = 0
+                val levels = if (rmsBroken) {
+                    // Do not leave every subsequent frame at zero on HALs
+                    // that accept measurement mode but return invalid/silent RMS.
+                    if (runCatching { v?.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) }.getOrNull() == Visualizer.SUCCESS) {
+                        visualizerUsesRms = false
+                        analyzer.resetReference()
+                    }
+                    IslandBus.zeroLevels // discard the last normalized frame
+                } else analyzer.visualizer(
+                    data,
+                    sampleRateHz,
+                    rms,
+                    visualizerVolumeDb,
+                    visualizerSoftwareVolume,
+                    adaptiveReference = true,
+                )
+                if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return
+                IslandBus.update { it.copy(levels = levels) }
+                frames++; val now = SystemClock.elapsedRealtime()
+                if (now - lastRate >= 1000) {
+                    val fps = frames * 1000f / (now - lastRate)
+                    IslandBus.update { it.copy(analysisFps = fps) }
+                    frames = 0; lastRate = now
+                }
+            }
+            var listenerStatus = Visualizer.SUCCESS
+            val instance = Visualizer(session).apply {
                 captureSize = Visualizer.getCaptureSizeRange()[1]
                 // Both routes use the same FFT + absolute RMS path. RMS is measured
                 // before normalization; normalized FFT alone loses source dynamics.
                 visualizerUsesRms = setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
                 scalingMode = if (visualizerUsesRms) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
-                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                listenerStatus = setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, rate: Int) = Unit
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, rate: Int) {
+                        receivedCallback.set(true)
                         if (fft != null && generation == visualizerGeneration && (session != 0 || revision == IslandBus.state.value.mediaRevision) && IslandBus.state.value.playing && !capturing.get()) {
                             // Visualizer callbacks arrive on the UI looper. Copy the
                             // reused buffer and keep blocking effect calls off it.
                             if (fftJob?.isActive == true) return
                             val data = fft.copyOf()
                             fftJob = scope.launch(Dispatchers.IO) {
-                            if (generation != visualizerGeneration) return@launch
-                            visualizerRmsStatus = if (visualizerUsesRms && v != null) runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION) else Visualizer.ERROR_INVALID_OPERATION
-                            val rms = if (visualizerUsesRms && visualizerRmsStatus == Visualizer.SUCCESS) measurement.mRms else null
-                            visualizerRmsMb = rms
-                            val levels = if (visualizerUsesRms && rms == null) {
-                                // Do not leave every subsequent frame at zero on HALs
-                                // that accept measurement mode but cannot supply RMS.
-                                if (runCatching { v?.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) }.getOrNull() == Visualizer.SUCCESS) visualizerUsesRms = false
-                                IslandBus.zeroLevels // discard the last normalized frame
-                            } else analyzer.visualizer(data, rate / 1000, rms, visualizerVolumeDb, visualizerSoftwareVolume)
-                            ensureActive()
-                            if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return@launch
-                            IslandBus.update { it.copy(levels = levels) }
-                            frames++; val now = SystemClock.elapsedRealtime()
-                            if (now - lastRate >= 1000) { val fps = frames * 1000f / (now - lastRate); IslandBus.update { it.copy(analysisFps = fps) }; frames = 0; lastRate = now }
+                                processFft(v, data, (rate / 1000).coerceAtLeast(8000))
                             }
                         }
                     }
                 }, Visualizer.getMaxCaptureRate(), false, true)
                 enabled = true
+            }
+            visualizer = instance
+            // Some OEM audio HALs accept Visualizer(0) but never fire onFftDataCapture callbacks;
+            // fall back to direct getFft() polling when callbacks do not arrive.
+            visualizerPollJob = scope.launch(Dispatchers.IO) {
+                if (listenerStatus == Visualizer.SUCCESS) delay(1200L)
+                if (receivedCallback.get() || generation != visualizerGeneration) return@launch
+                val buffer = ByteArray(instance.captureSize)
+                while (isActive && generation == visualizerGeneration && !receivedCallback.get()) {
+                    val live = IslandBus.state.value
+                    if (live.playing && !capturing.get() && (session != 0 || revision == live.mediaRevision)) {
+                        val status = runCatching { instance.getFft(buffer) }.getOrDefault(Visualizer.ERROR)
+                        if (status == Visualizer.SUCCESS) {
+                            val rateHz = runCatching { instance.samplingRate / 1000 }.getOrDefault(48000).coerceAtLeast(8000)
+                            processFft(instance, buffer.copyOf(), rateHz)
+                        }
+                    }
+                    delay(40L)
+                }
             }
             IslandBus.update { it.copy(source = if (session == 0) "実音声 · 出力FFT（共有なし）" else "実音声 · セッションFFT", message = "") }
         } catch (_: Exception) {
@@ -745,32 +822,61 @@ class IslandService : Service() {
 
     private fun startCapture(code: Int, data: Intent) {
         stopCapture(); releasePlayer(); IslandBus.update { it.copy(local = false) }
+        val sessionGen = synchronized(captureLock) { ++captureGeneration }
         // The mediaProjection FGS type must be active before obtaining the projection.
         val notification = Notification.Builder(this, "island").setSmallIcon(R.drawable.ic_island).setContentTitle("Island · 音声を解析中").setContentText("音声は端末内で解析され、保存・送信されません").setOngoing(true).build()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         startForeground(1, notification, type)
         val pm = getSystemService(MediaProjectionManager::class.java)
-        val token = checkNotNull(pm.getMediaProjection(code, data)) { "音声取得の許可を確認できませんでした" }; projection = token
-        token.registerCallback(projectionCallback, main)
+        val token = checkNotNull(pm.getMediaProjection(code, data)) { "音声取得の許可を確認できませんでした" }
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (stopCapture(expectedGeneration = sessionGen)) {
+                    IslandBus.update { it.copy(message = "音声取得が終了しました。再開するにはもう一度許可してください。") }
+                }
+            }
+        }
+        synchronized(captureLock) {
+            if (captureGeneration != sessionGen) {
+                runCatching { token.stop() }
+                return
+            }
+            projection = token
+            activeProjectionCallback = callback
+        }
+        token.registerCallback(callback, main)
         try {
             val config = AudioPlaybackCaptureConfiguration.Builder(token)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
             val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val audio = AudioRecord.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(maxOf(min, 32768)).setAudioPlaybackCaptureConfig(config).build()
-            record = audio
+            val released = AtomicBoolean(false)
+            synchronized(captureLock) {
+                if (captureGeneration != sessionGen) {
+                    runCatching { audio.release() }
+                    return
+                }
+                record = audio
+                recordReleased = released
+            }
             check(audio.state == AudioRecord.STATE_INITIALIZED) { "音声取得を初期化できませんでした" }
-            audio.startRecording(); capturing.set(true)
+            audio.startRecording()
+            capturing.set(true)
             IslandBus.update { it.copy(capture = true, source = "実音声 · 再生音声FFT", message = "音楽アプリで曲を再生してください。取得を許可した音声に反応します。") }
-            captureThread = Thread({
+            val worker = Thread({
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
                 val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
                 val ring = ShortArray(4096); val pcm = ShortArray(4096); val hop = ShortArray(800)
                 try {
                     var offset = 0; var written = 0; var filled = 0; var frames = 0; var lastRate = SystemClock.elapsedRealtime()
-                    while (capturing.get()) {
+                    while (capturing.get() && captureGeneration == sessionGen && !Thread.currentThread().isInterrupted) {
                         val count = audio.read(hop, offset, hop.size - offset, AudioRecord.READ_BLOCKING)
-                        if (count <= 0) { if (capturing.get()) throw IllegalStateException("音声取得が中断されました"); break }
+                        if (count <= 0) {
+                            if (capturing.get() && captureGeneration == sessionGen) throw IllegalStateException("音声取得が中断されました")
+                            break
+                        }
+                        if (captureGeneration != sessionGen || !capturing.get()) break
                         offset += count
                         if (offset == hop.size) {
                             for (sample in hop) { ring[written] = sample; written = (written + 1) and 4095 }
@@ -780,30 +886,88 @@ class IslandService : Service() {
                             System.arraycopy(ring, written, pcm, 0, 4096 - written)
                             System.arraycopy(ring, 0, pcm, 4096 - written, written)
                             val levels = analyzer.pcm(pcm, 48000)
-                            if (capturing.get()) IslandBus.update { it.copy(levels = levels) }
+                            if (capturing.get() && captureGeneration == sessionGen) IslandBus.update { it.copy(levels = levels) }
                             frames++
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastRate >= 1000) { val fps = frames * 1000f / (now - lastRate); IslandBus.update { it.copy(analysisFps = fps) }; frames = 0; lastRate = now }
+                            if (now - lastRate >= 1000) {
+                                val fps = frames * 1000f / (now - lastRate)
+                                if (capturing.get() && captureGeneration == sessionGen) IslandBus.update { it.copy(analysisFps = fps) }
+                                frames = 0; lastRate = now
+                            }
                         }
                     }
                 } catch (_: Exception) {
-                    if (capturing.get()) main.post { stopCapture(); IslandBus.update { it.copy(message = "音声取得が中断されました。再度許可してください。") } }
+                    if (capturing.get() && captureGeneration == sessionGen) {
+                        main.post {
+                            if (stopCapture(expectedGeneration = sessionGen)) {
+                                IslandBus.update { it.copy(message = "音声取得が中断されました。再度許可してください。") }
+                            }
+                        }
+                    }
+                } finally {
+                    if (released.compareAndSet(false, true)) {
+                        runCatching { audio.stop() }
+                        runCatching { audio.release() }
+                    }
                 }
-            }, "Island-FFT").apply { start() }
-        } catch (e: Exception) { stopCapture(); throw e }
+            }, "Island-FFT-$sessionGen")
+            synchronized(captureLock) {
+                if (captureGeneration != sessionGen) {
+                    if (released.compareAndSet(false, true)) {
+                        runCatching { audio.stop() }
+                        runCatching { audio.release() }
+                    }
+                    return
+                }
+                captureThread = worker
+            }
+            worker.start()
+        } catch (e: Exception) {
+            stopCapture(expectedGeneration = sessionGen)
+            throw e
+        }
     }
 
-    private fun stopCapture() {
-        capturing.set(false)
-        record?.let { runCatching { it.stop() }; runCatching { it.release() } }; record = null
-        captureThread = null
-        projection?.let { it.unregisterCallback(projectionCallback); it.stop() }; projection = null
+    private fun stopCapture(expectedGeneration: Long? = null): Boolean {
+        val oldRecord: AudioRecord?
+        val oldReleased: AtomicBoolean
+        val oldThread: Thread?
+        val oldProjection: MediaProjection?
+        val oldCallback: MediaProjection.Callback?
+        synchronized(captureLock) {
+            if (expectedGeneration != null && expectedGeneration != captureGeneration) return false
+            captureGeneration++
+            capturing.set(false)
+            oldRecord = record; record = null
+            oldReleased = recordReleased; recordReleased = AtomicBoolean(true)
+            oldThread = captureThread; captureThread = null
+            oldProjection = projection; projection = null
+            oldCallback = activeProjectionCallback; activeProjectionCallback = null
+        }
+        // Stopping AudioRecord unblocks any in-flight READ_BLOCKING call so the worker exits cleanly before release.
+        oldRecord?.let { runCatching { it.stop() } }
+        if (oldThread != null && oldThread !== Thread.currentThread()) {
+            oldThread.interrupt()
+            runCatching { oldThread.join(400L) }
+        }
+        if (oldRecord != null && oldReleased.compareAndSet(false, true)) {
+            runCatching { oldRecord.release() }
+        }
+        oldProjection?.let { token ->
+            oldCallback?.let { runCatching { token.unregisterCallback(it) } }
+            runCatching { token.stop() }
+        }
         IslandBus.update { it.copy(capture = false, source = if (player != null) it.source else "待機中", levels = List(9) { 0f }) }
         foreground()
+        return true
     }
 
     private fun releasePlayer() {
+        visualizerGeneration++
+        fftJob?.cancel()
+        visualizerPollJob?.cancel()
         visualizer?.let { runCatching { it.release() } }; visualizer = null
+        visualizerAnalyzer = null
         player?.let { runCatching { it.release() } }; player = null
         localSession?.release(); localSession = null
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }; focus = null

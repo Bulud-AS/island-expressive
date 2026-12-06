@@ -111,4 +111,37 @@ class DisplayPolicyTest {
         assertTrue(signals.remove("earbuds", "le-audio"))
         assertFalse(signals.hasAny("earbuds"))
     }
+
+    @Test fun onboardingRequiresConnectionsAndTopOverlayBeforeSkippingOrAdvancing() {
+        assertFalse(onboardingConnectionsReady(
+            hasListener = true, hasAudio = false, hasBluetooth = true, requireBluetooth = true,
+            hasNotifications = true, requireNotifications = true,
+        ))
+        assertFalse(onboardingConnectionsReady(
+            hasListener = true, hasAudio = true, hasBluetooth = false, requireBluetooth = true,
+            hasNotifications = true, requireNotifications = true,
+        ))
+        assertFalse(onboardingConnectionsReady(
+            hasListener = true, hasAudio = true, hasBluetooth = true, requireBluetooth = true,
+            hasNotifications = false, requireNotifications = true,
+        ))
+        assertTrue(onboardingConnectionsReady(
+            hasListener = true, hasAudio = true, hasBluetooth = false, requireBluetooth = false,
+            hasNotifications = false, requireNotifications = false,
+        ))
+        assertTrue(onboardingConnectionsReady(
+            hasListener = true, hasAudio = true, hasBluetooth = true, requireBluetooth = true,
+            hasNotifications = true, requireNotifications = true,
+        ))
+        for (page in 0..OnboardingFinalStep) {
+            assertFalse(canSkipOnboarding(page, hasTopOverlay = false, connectionsReady = true))
+            assertFalse(canSkipOnboarding(page, hasTopOverlay = true, connectionsReady = false))
+        }
+        assertFalse(canAdvanceFromOnboardingTopOverlay(hasTopOverlay = false))
+        assertTrue(canAdvanceFromOnboardingTopOverlay(hasTopOverlay = true))
+        assertTrue(canSkipOnboarding(0, hasTopOverlay = true, connectionsReady = true))
+        assertFalse(canSkipOnboarding(OnboardingConnectionsStep, hasTopOverlay = true, connectionsReady = true))
+        assertFalse(canSkipOnboarding(OnboardingTopOverlayStep, hasTopOverlay = true, connectionsReady = true))
+        assertTrue(canSkipOnboarding(OnboardingFinalStep, hasTopOverlay = true, connectionsReady = true))
+    }
 }

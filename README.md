@@ -2,7 +2,7 @@
 
 Island Expressive brings an interactive, Material 3 Expressive status pill to Android. It keeps music controls and glanceable activity near the top of the screen without replacing the launcher.
 
-**Current release: 1.0 Beta.** This is pre-release software; behavior varies with Android versions, device manufacturers, and the apps supplying activity.
+**Current release: 1.0 Beta-2.** This is pre-release software; behavior varies with Android versions, device manufacturers, and the apps supplying activity.
 
 ## Highlights
 
@@ -12,6 +12,8 @@ Island Expressive brings an interactive, Material 3 Expressive status pill to An
 - The app has indicators for activities such as charging, Bluetooth, timers, calls, and navigation. Support depends on what Android and the source app expose.
 
 ## Getting started
+
+**Upgrading from 1.0 Beta? You must uninstall 1.0 Beta before installing 1.0 Beta-2.** The signing key changed, so installing over the old version will not work. Uninstalling removes local app data and settings; set up your permissions and connections again after installing Beta-2.
 
 1. Install the APK from [Releases](https://github.com/Bulud-AS/island-expressive/releases), or build from source.
 2. Open Island Expressive and grant permission to display over other apps.
@@ -27,7 +29,7 @@ Use JDK 17 and Android SDK Platform 36. The app targets Android 16 and supports 
 ./gradlew :app:assembleRelease :app:testDebugUnitTest
 ```
 
-On Windows, use `gradlew.bat` in place of `./gradlew`. The APK is under `app/build/outputs/apk/release/`. The current release configuration uses a development signing key, not a Play Store signing key. Android requires the same signing key to update an installed copy.
+On Windows, use `gradlew.bat` in place of `./gradlew`. The APK is under `app/build/outputs/apk/release/`. Local release builds are unsigned unless you configure signing via an untracked signing.properties file (storeFile, storePassword, keyAlias and keyPassword) or the corresponding ISLAND_RELEASE_STORE_FILE, ISLAND_RELEASE_STORE_PASSWORD, ISLAND_RELEASE_KEY_ALIAS and ISLAND_RELEASE_KEY_PASSWORD environment variables. Android requires a matching signing key for in-place updates.
 
 If you modify the bundled status-bar helper, regenerate it on Windows with Android Build Tools 36.0.0:
 

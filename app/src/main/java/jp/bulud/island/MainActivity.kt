@@ -83,7 +83,10 @@ class MainActivity : ComponentActivity() {
     private var permissionsVersion by mutableIntStateOf(0)
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         permissionsVersion++
-        if (allowed) pendingAudio?.invoke() else IslandBus.update { it.copy(message = "音声解析には音声の権限が必要です。マイクの録音は行いません。") }
+        if (allowed) {
+            IslandService.current?.onAudioPermissionGranted()
+            pendingAudio?.invoke()
+        } else IslandBus.update { it.copy(message = "音声解析には音声の権限が必要です。マイクの録音は行いません。") }
         pendingAudio = null
     }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionsVersion++ }
@@ -146,7 +149,36 @@ class MainActivity : ComponentActivity() {
 
     private fun withAudio(action: () -> Unit) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
-        else { pendingAudio = action; audioPermission.launch(Manifest.permission.RECORD_AUDIO) }
+        else { pendingAudio = action; requestAudioPermission() }
+    }
+
+    private fun requestAudioPermission() {
+        val permission = Manifest.permission.RECORD_AUDIO
+        val prefs = getSharedPreferences("island", MODE_PRIVATE)
+        val requested = prefs.getBoolean("audio_permission_requested", false)
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
+            (requested && !shouldShowRequestPermissionRationale(permission))
+        ) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } else {
+            prefs.edit().putBoolean("audio_permission_requested", true).apply()
+            audioPermission.launch(permission)
+        }
+    }
+
+    private fun requestNotificationsPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        val prefs = getSharedPreferences("island", MODE_PRIVATE)
+        val requested = prefs.getBoolean("notifications_permission_requested", false)
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
+            (requested && !shouldShowRequestPermissionRationale(permission))
+        ) {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } else {
+            prefs.edit().putBoolean("notifications_permission_requested", true).apply()
+            notifications.launch(permission)
+        }
     }
 
     private fun requestBluetoothPermission() {
@@ -322,6 +354,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val hasOverlay = remember(permissionsVersion) { Settings.canDrawOverlays(this) }
+                val hasTopOverlay = remember(permissionsVersion) {
+                    AccessibilityControl.isEnabled(this) || AccessibilityControl.isSuspendedForPayPay(this)
+                }
                 val hasListener = remember(permissionsVersion) {
                     Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
                         ?.split(':')
@@ -331,6 +366,36 @@ class MainActivity : ComponentActivity() {
                 val hasBluetooth = remember(permissionsVersion) { hasBluetoothConnectionPermission(this) }
                 val hasNotifications = remember(permissionsVersion) { Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
                 val hasUsageAccess = remember(permissionsVersion) { ForegroundMonitor.hasUsageAccess(this) }
+
+                fun enableTopOverlay(openSettingsIfNeeded: Boolean) {
+                    if (AccessibilityControl.setEnabled(this@MainActivity, true)) {
+                        AccessibilityControl.setSuspendedForPayPay(this@MainActivity, false)
+                        permissionsVersion++
+                        if (IslandBus.state.value.overlay) IslandService.send(this@MainActivity, IslandService.POSITION)
+                    } else if (openSettingsIfNeeded) {
+                        AccessibilityControl.openSettings(this@MainActivity)
+                    }
+                }
+
+                LaunchedEffect(showOnboarding) {
+                    if (showOnboarding && !hasTopOverlay && AccessibilityControl.canToggle(this@MainActivity)) {
+                        enableTopOverlay(openSettingsIfNeeded = false)
+                    }
+                }
+
+                DisposableEffect(showOnboarding) {
+                    if (!showOnboarding) return@DisposableEffect onDispose {}
+                    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) { permissionsVersion++ }
+                    }
+                    contentResolver.registerContentObserver(
+                        Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, observer,
+                    )
+                    contentResolver.registerContentObserver(
+                        Settings.Secure.getUriFor("enabled_notification_listeners"), false, observer,
+                    )
+                    onDispose { contentResolver.unregisterContentObserver(observer) }
+                }
 
                 fun position() {
                     prefs.edit()
@@ -360,13 +425,19 @@ class MainActivity : ComponentActivity() {
                         palette = palette,
                         dark = dark,
                         hasOverlay = hasOverlay,
+                        hasTopOverlay = hasTopOverlay,
                         active = state.overlay,
                         hasListener = hasListener,
+                        hasAudio = hasAudio,
                         hasBluetooth = hasBluetooth,
+                        hasNotifications = hasNotifications,
                         onPalette = ::selectPalette,
                         onEnable = ::enableOverlay,
+                        onEnableTopOverlay = { enableTopOverlay(openSettingsIfNeeded = true) },
                         onOpenListener = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                        onRequestAudio = ::requestAudioPermission,
                         onRequestBluetooth = ::requestBluetoothPermission,
+                        onRequestNotifications = ::requestNotificationsPermission,
                     ) {
                         prefs.edit().putBoolean(SettingsOnboardingPreference, true).apply()
                         showOnboarding = false
@@ -492,8 +563,8 @@ class MainActivity : ComponentActivity() {
                                 onEnableOverlay = ::enableOverlay,
                                 onOpenUsageAccess = { ForegroundMonitor.openUsageAccessSettings(this@MainActivity) },
                                 onOpenListener = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                                onRequestAudio = { withAudio { permissionsVersion++ } },
-                                onRequestNotifications = { if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                onRequestAudio = ::requestAudioPermission,
+                                onRequestNotifications = ::requestNotificationsPermission,
                                 onToggleCapture = {
                                     if (state.capture) IslandService.send(this@MainActivity, IslandService.STOP_CAPTURE)
                                     else withAudio { projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
@@ -1000,13 +1071,17 @@ private fun ConnectTab(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsHeading("音楽")
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            val count = if (state.local) 2 else 1
+            val count = if (state.local) 3 else 2
             SegmentedActionItem(
                 "音楽アプリと連携", "曲名と再生状態を表示します",
                 if (hasListener) "許可済み" else "未許可", hasListener, onOpenListener, 0, count, Symbols.MusicNote,
             )
+            SegmentedActionItem(
+                "音声解析（ビジュアライザー）", "音楽に合わせて波形を表示します（マイク録音は行いません）",
+                if (hasAudio) "許可済み" else "未許可", hasAudio, onRequestAudio, 1, count, Symbols.GraphicEq,
+            )
             if (state.local) SegmentedActionItem("ファイル再生を終了", "", null, false,
-                onExitLocal, 1, count, Symbols.LibraryMusic)
+                onExitLocal, 2, count, Symbols.LibraryMusic)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

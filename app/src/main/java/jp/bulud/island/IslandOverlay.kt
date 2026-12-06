@@ -1063,6 +1063,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         if (expanded == value) return
         if (value && state.chargingBanner != null) return
         compactOpening = opening
+        expanded = value
         if (value) {
             openCount++; openedAt = android.os.SystemClock.uptimeMillis(); lastOpenReason = reason
             IslandBus.update { it.copy(expanded = true) }
@@ -1071,7 +1072,6 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             cancelInputGesture()
             IslandBus.update { it.copy(expanded = false) }
         }
-        expanded = value
         animateSize(targetWidth(), targetHeight(), drawnWidth, drawnHeight, opening = value, from = from)
     }
 
@@ -1954,11 +1954,19 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                         )
                     }
                 }
-                // Always measure detail content at its final size so expanding/collapsing never re-layouts it per frame.
+                // Always measure detail content from the top edge at its final width so expanding,
+                // collapsing, or toggling the music output switcher never shifts top controls across the camera cutout.
+                val musicDetail = detail == IslandFeature.Music || detail == null
+                val detailSizeModifier = if (musicDetail) {
+                    val minHeight = musicPanelHeightDp() + expandedReadoutInset(MusicReadoutInsetDp, stacked) - MusicReadoutInsetDp
+                    Modifier.width(width.dp).heightIn(min = minHeight.dp)
+                } else {
+                    Modifier.size(width.dp, expandedHeightDp(detail).dp)
+                }
                 Box(
                     Modifier.fillMaxSize()
-                        .wrapContentSize(align = if (stacked) Alignment.TopCenter else Alignment.Center, unbounded = true)
-                        .size(width.dp, expandedHeightDp(detail).dp)
+                        .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
+                        .then(detailSizeModifier)
                         .then(anchors?.panelModifier ?: Modifier),
                 ) {
                     Body()
@@ -3346,9 +3354,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val topInset = expandedReadoutInset(MusicReadoutInsetDp, stacked)
         val reduced = prefs.getBoolean("reduce", false)
         val albumSize = (40f * albumFrame.scale).coerceIn(32f, 54f)
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth()) {
         ExpandedStatusHeader()
-        Column(Modifier.fillMaxSize().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = state.preview?.music == null, onClickLabel = "再生元のアプリを開く", onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
@@ -3399,8 +3407,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
             AnimatedVisibility(
                 visible = showOutputSwitcher,
-                enter = if (reduced) fadeIn(snap()) else fadeIn(tween(220, easing = playSmoothCurve)) + expandVertically(tween(260, easing = playSmoothCurve)),
-                exit = if (reduced) fadeOut(snap()) else fadeOut(tween(160, easing = playSmoothCurve)) + shrinkVertically(tween(220, easing = playSmoothCurve)),
+                enter = if (reduced) fadeIn(snap()) else fadeIn(tween(220, easing = playSmoothCurve)) +
+                    expandVertically(tween(260, easing = playSmoothCurve), expandFrom = Alignment.Top),
+                exit = if (reduced) fadeOut(snap()) else fadeOut(tween(160, easing = playSmoothCurve)) +
+                    shrinkVertically(tween(220, easing = playSmoothCurve), shrinkTowards = Alignment.Top),
             ) {
                 OutputSwitcherPanel(colors, reduced)
             }

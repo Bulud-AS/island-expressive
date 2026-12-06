@@ -1,6 +1,8 @@
 package jp.bulud.island
 
+import android.Manifest
 import android.content.*
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.media.AudioDeviceInfo
@@ -40,6 +42,71 @@ class StatusBarControl(private val context: Context) {
         @Volatile private var protocol = 0
         internal val hasMediaBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 2
         internal val hasBluetoothMetadataBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 3
+        internal val hasStatusBarSyncBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 4
+        private val fallbackKeep = setOf("clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery")
+        private val fallbackSlots = listOf(
+            "alarm_clock", "alarm", "rotate", "headset", "earphone", "data_saver", "ime",
+            "sync_failing", "sync_active", "nfc", "felica_lock", "tty", "speakerphone",
+            "secure", "managed_profile", "cast", "vpn", "bluetooth", "camera", "microphone",
+            "location", "mute", "vibrate", "volume", "zen", "network_speed", "networkspeed",
+            "speed", "active_stylus", "ims", "volte", "vowifi", "hd", "5g", "signal",
+            "ethernet", "hotspot", "airplane", "sensors_off", "eyes_protect", "eye_comfort",
+            "power_saver", "do_not_disturb", "battery_percent",
+            "clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery",
+        )
+        internal fun shouldClearStatusApplied(putSucceeded: Boolean, baseline: String?, actualAfter: String?): Boolean =
+            putSucceeded && (actualAfter == baseline || (baseline == null && actualAfter.isNullOrEmpty()))
+
+        internal fun shutdownBridge(context: Context, revokePermission: Boolean): Pair<Boolean, Boolean> {
+            val binder = synchronized(this) { remote }
+            desired = MODE_SHOW
+            if (binder == null) {
+                restore(context)
+                return Pair(false, false)
+            }
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            return try {
+                data.writeInterfaceToken("jp.bulud.island.STATUS_BAR")
+                data.writeInt(if (revokePermission) 1 else 0)
+                val ok = binder.transact(7, data, reply, 0)
+                if (!ok) return Pair(false, false)
+                reply.readException()
+                val revoked = reply.readInt() != 0
+                synchronized(this) {
+                    if (remote == binder) {
+                        remote = null
+                        protocol = 0
+                        sent = null
+                    }
+                }
+                IslandBus.update { it.copy(statusBarConnected = false) }
+                verifyAndClearStatusApplied(context)
+                Pair(true, revoked)
+            } catch (_: Exception) {
+                Pair(false, false)
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+
+        private fun verifyAndClearStatusApplied(context: Context): Boolean {
+            val prefs = context.getSharedPreferences("island", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("status_applied", false)) return true
+            val baseline = if (prefs.getBoolean("status_original_null", false)) null else prefs.getString("status_original", "")
+            val actual = runCatching { Settings.Secure.getString(context.contentResolver, "icon_blacklist") }.getOrNull()
+            if (shouldClearStatusApplied(true, baseline, actual)) {
+                prefs.edit().putBoolean("status_applied", false).commit()
+                return true
+            }
+            return false
+        }
+
+        fun onApplied(context: Context, mode: Int?) {
+            latencyMs = (SystemClock.elapsedRealtimeNanos() - requestedAt) / 1e6
+            if (mode == MODE_SHOW) verifyAndClearStatusApplied(context)
+        }
         private var sent: Int? = null
         private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Island-statusbar") }
         fun reveal(context: Context) { desired = MODE_SHOW; dispatch(context); restore(context) }
@@ -165,20 +232,49 @@ class StatusBarControl(private val context: Context) {
             }
         }
 
-        @Synchronized fun attach(context: Context, binder: IBinder, version: Int) {
+        @Synchronized fun attach(context: Context, binder: IBinder, version: Int, reportedMode: Int? = null) {
             heartbeat = SystemClock.elapsedRealtime()
             protocol = version
-            if (remote != binder) {
+            val wasConnected = IslandBus.state.value.statusBarConnected
+            val binderChanged = remote != binder
+            if (binderChanged) {
                 remote = binder; sent = null
-                binder.linkToDeath({ synchronized(this) { if (remote == binder) { remote = null; protocol = 0; sent = null; restore(context); IslandBus.update { it.copy(statusBarConnected = false) } } } }, 0)
-                dispatch(context, true)
+                binder.linkToDeath({
+                    synchronized(this) {
+                        if (remote == binder) {
+                            remote = null; protocol = 0; sent = null
+                            if (desired == MODE_SHOW) restore(context) else dispatch(context, true)
+                            IslandBus.update { it.copy(statusBarConnected = false) }
+                        }
+                    }
+                }, 0)
             }
-            if (!IslandBus.state.value.statusBarConnected) IslandBus.update { it.copy(statusBarConnected = true) }
+            if (!wasConnected) IslandBus.update { it.copy(statusBarConnected = true) }
+            val needsSync = binderChanged || !wasConnected || (reportedMode != null && reportedMode != desired) || sent != desired
+            if (needsSync) dispatch(context, true)
+        }
+        private fun applyDirectIconBlacklist(context: Context, mode: Int, baseline: String?) {
+            if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return
+            runCatching {
+                if (mode == MODE_SHOW) {
+                    restore(context)
+                    return
+                }
+                val blocked = LinkedHashSet<String>()
+                baseline?.split(',')?.forEach { part ->
+                    val trimmed = part.trim()
+                    if (trimmed.isNotEmpty()) blocked.add(trimmed)
+                }
+                blocked.addAll(fallbackSlots)
+                if (mode == MODE_HIDE_ALL) blocked.addAll(fallbackKeep) else blocked.removeAll(fallbackKeep)
+                Settings.Secure.putString(context.contentResolver, "icon_blacklist", blocked.joinToString(","))
+                sent = mode
+            }
         }
         fun dispatch(context: Context, force: Boolean = false) {
             executor.execute {
-                val binder = remote ?: return@execute
                 val mode = desired
+                val binder = remote
                 if (!force && sent == mode) return@execute
                 val prefs = context.getSharedPreferences("island", Context.MODE_PRIVATE)
                 if (mode != MODE_SHOW && !prefs.getBoolean("status_applied", false)) {
@@ -186,6 +282,10 @@ class StatusBarControl(private val context: Context) {
                     prefs.edit().putBoolean("status_applied", true).putBoolean("status_original_null", baseline == null).putString("status_original", baseline ?: "").commit()
                 }
                 val baseline = if (prefs.getBoolean("status_original_null", true)) null else prefs.getString("status_original", "")
+                if (binder == null) {
+                    applyDirectIconBlacklist(context, mode, baseline)
+                    return@execute
+                }
                 val parcel = Parcel.obtain()
                 try {
                     parcel.writeInterfaceToken("jp.bulud.island.STATUS_BAR")
@@ -193,19 +293,37 @@ class StatusBarControl(private val context: Context) {
                     requestedAt = SystemClock.elapsedRealtimeNanos()
                     check(binder.transact(1, parcel, null, IBinder.FLAG_ONEWAY))
                     sent = mode
-                    if (mode == MODE_SHOW) restore(context)
-                } catch (_: Exception) { sent = null; IslandBus.update { it.copy(statusBarConnected = false) } }
-                finally { parcel.recycle() }
+                } catch (_: Exception) {
+                    sent = null
+                    IslandBus.update { it.copy(statusBarConnected = false) }
+                    applyDirectIconBlacklist(context, mode, baseline)
+                } finally {
+                    parcel.recycle()
+                }
             }
         }
-        fun restore(context: Context) {
+        fun restore(context: Context): Boolean {
             val prefs = context.getSharedPreferences("island", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("status_applied", false)) return
-            runCatching {
-                val baseline = if (prefs.getBoolean("status_original_null", false)) null else prefs.getString("status_original", "")
-                Settings.Secure.putString(context.contentResolver, "icon_blacklist", baseline)
+            if (!prefs.getBoolean("status_applied", false)) return true
+            val baseline = if (prefs.getBoolean("status_original_null", false)) null else prefs.getString("status_original", "")
+            val alreadyRestored = runCatching {
+                val current = Settings.Secure.getString(context.contentResolver, "icon_blacklist")
+                shouldClearStatusApplied(true, baseline, current)
+            }.getOrDefault(false)
+            if (alreadyRestored) {
                 prefs.edit().putBoolean("status_applied", false).commit()
+                return true
             }
+            if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+                return false
+            }
+            return runCatching {
+                val wrote = Settings.Secure.putString(context.contentResolver, "icon_blacklist", baseline)
+                val actual = Settings.Secure.getString(context.contentResolver, "icon_blacklist")
+                val verified = shouldClearStatusApplied(wrote, baseline, actual)
+                if (verified) prefs.edit().putBoolean("status_applied", false).commit()
+                verified
+            }.getOrDefault(false)
         }
     }
 }
@@ -217,8 +335,16 @@ class StatusBarProvider : ContentProvider() {
         shellOnly()
         val context = requireNotNull(context)
         when (method) {
-            "attach" -> StatusBarControl.attach(context, requireNotNull(extras?.getBinder("bridge")), extras?.getInt("protocol") ?: 0)
-            "applied" -> StatusBarControl.latencyMs = (SystemClock.elapsedRealtimeNanos() - StatusBarControl.requestedAt) / 1e6
+            "attach" -> StatusBarControl.attach(
+                context,
+                requireNotNull(extras?.getBinder("bridge")),
+                extras?.getInt("protocol") ?: 0,
+                if (extras?.containsKey("mode") == true) extras.getInt("mode") else null,
+            )
+            "applied" -> StatusBarControl.onApplied(
+                context,
+                if (extras?.containsKey("mode") == true) extras.getInt("mode") else null,
+            )
             else -> throw UnsupportedOperationException()
         }
         return Bundle.EMPTY

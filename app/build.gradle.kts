@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val releaseSigningProps = Properties().apply {
+    val file = rootProject.file("signing.properties")
+    if (file.isFile) file.inputStream().use(::load)
+}
+fun signingValue(prop: String, env: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: releaseSigningProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "jp.bulud.island"
     compileSdk = 36
@@ -10,13 +20,33 @@ android {
         applicationId = "jp.bulud.island"
         minSdk = 29
         targetSdk = 36
-        versionCode = 71
-        versionName = "1.0-beta"
+        versionCode = 72
+        versionName = "1.0-beta.2"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes { release { isMinifyEnabled = true; signingConfig = signingConfigs.getByName("debug"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    signingConfigs {
+        val storePath = signingValue("storeFile", "ISLAND_RELEASE_STORE_FILE")
+        val storePass = signingValue("storePassword", "ISLAND_RELEASE_STORE_PASSWORD")
+        val alias = signingValue("keyAlias", "ISLAND_RELEASE_KEY_ALIAS")
+        val keyPass = signingValue("keyPassword", "ISLAND_RELEASE_KEY_PASSWORD")
+        if (storePath != null && storePass != null && alias != null && keyPass != null) {
+            create("release") {
+                storeFile = rootProject.file(storePath)
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("release")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 dependencies {

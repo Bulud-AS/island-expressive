@@ -25,4 +25,19 @@ class AdbIdentityTest {
         assertFalse(script.contains("settings put global"))
     }
     @Test(expected = IllegalArgumentException::class) fun bootstrapRejectsPrivilegedTargetUid() { AdbBootstrap.script(byteArrayOf(1), 1000) }
+    @Test fun clearDeletesStoredAdbIdentityKeyAndGeneratesNewOneNextTime() {
+        val directory = temporary.newFolder()
+        val first = AdbIdentity(directory)
+        assertTrue(AdbIdentity.clear(directory))
+        assertFalse(java.io.File(directory, "identity.p12").exists())
+        val regenerated = AdbIdentity(directory)
+        assertFalse(first.key.encoded.contentEquals(regenerated.key.encoded))
+    }
+    @Test fun statusBarRestoreOnlyClearsFlagWhenPutSucceededAndVerified() {
+        assertFalse(StatusBarControl.shouldClearStatusApplied(putSucceeded = false, baseline = "nfc", actualAfter = "nfc"))
+        assertFalse(StatusBarControl.shouldClearStatusApplied(putSucceeded = true, baseline = "nfc", actualAfter = "nfc,bluetooth"))
+        assertTrue(StatusBarControl.shouldClearStatusApplied(putSucceeded = true, baseline = "nfc", actualAfter = "nfc"))
+        assertTrue(StatusBarControl.shouldClearStatusApplied(putSucceeded = true, baseline = null, actualAfter = null))
+        assertTrue(StatusBarControl.shouldClearStatusApplied(putSucceeded = true, baseline = null, actualAfter = ""))
+    }
 }
