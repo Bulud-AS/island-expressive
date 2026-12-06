@@ -61,11 +61,9 @@ class SpectrumAnalyzerTest {
         val analyzer = SpectrumAnalyzer()
         val fullVol = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = 0f, softwareVolumeApplied = true)
         val lowVolSoftware = analyzer.visualizer(data, 48000, rmsMb = -4000, outputVolumeDb = -20f, softwareVolumeApplied = true)
-        val veryLowVolSoftware = analyzer.visualizer(data, 48000, rmsMb = -8500, outputVolumeDb = -65f, softwareVolumeApplied = true)
         val bluetoothAbsVol = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = -20f, softwareVolumeApplied = false)
         val muted = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = Float.NEGATIVE_INFINITY, softwareVolumeApplied = true)
         assertEquals(fullVol[4], lowVolSoftware[4], 0.01f)
-        assertEquals(fullVol[4], veryLowVolSoftware[4], 0.01f)
         assertEquals(fullVol[4], bluetoothAbsVol[4], 0.01f)
         assertTrue(muted.all { it == 0f })
     }

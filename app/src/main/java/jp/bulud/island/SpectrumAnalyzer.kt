@@ -57,7 +57,7 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         // Recover absolute band power from the separately measured, pre-normalization
         // RMS. A fading source therefore stays quiet instead of being boosted to full.
         // Cancel only the device volume curve when AudioFlinger actually applied it.
-        val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-80f, 0f).toDouble() else 0.0
+        val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-60f, 0f).toDouble() else 0.0
         val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + 1.0) 0.0 else rawAttenuationDb
         val scale = if (rmsMb == null) 10.0.pow(-attenuationDb / 10.0)
             else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total

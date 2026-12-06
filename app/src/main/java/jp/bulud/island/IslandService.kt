@@ -58,7 +58,6 @@ class IslandService : Service() {
     private var player: MediaPlayer? = null
     private var visualizer: Visualizer? = null
     private var fftJob: Job? = null
-    private var visualizerPollJob: Job? = null
     @Volatile private var visualizerUsesRms = false
     @Volatile private var visualizerVolumeDb = 0f
     @Volatile private var visualizerSoftwareVolume = true
@@ -694,19 +693,9 @@ class IslandService : Service() {
         visualizerSoftwareVolume = result.second
     }
 
-    private fun fftHasSignal(fft: ByteArray): Boolean {
-        var i = 2
-        while (i + 1 < fft.size) {
-            if (kotlin.math.abs(fft[i].toInt()) > 2 || kotlin.math.abs(fft[i + 1].toInt()) > 2) return true
-            i += 2
-        }
-        return false
-    }
-
     private fun attachVisualizer(session: Int) {
         val generation = ++visualizerGeneration
         fftJob?.cancel()
-        visualizerPollJob?.cancel()
         val revision = IslandBus.state.value.mediaRevision
         visualizer?.release(); visualizer = null
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -718,85 +707,60 @@ class IslandService : Service() {
             val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
             val measurement = Visualizer.MeasurementPeakRms()
             var frames = 0; var lastRate = SystemClock.elapsedRealtime()
-            var stuckSilentRmsFrames = 0
-            val receivedCallback = AtomicBoolean(false)
-            fun processFft(v: Visualizer?, data: ByteArray, sampleRateHz: Int) {
-                if (generation != visualizerGeneration) return
-                visualizerRmsStatus = if (visualizerUsesRms && v != null) {
-                    runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
-                } else Visualizer.ERROR_INVALID_OPERATION
-                val rms = if (visualizerUsesRms && visualizerRmsStatus == Visualizer.SUCCESS) measurement.mRms else null
-                visualizerRmsMb = rms
-                val rmsBroken = visualizerUsesRms && (
-                    rms == null ||
-                        (rms <= -9000 && fftHasSignal(data) && ++stuckSilentRmsFrames >= 4)
-                    )
-                if (rms != null && rms > -9000) stuckSilentRmsFrames = 0
-                val levels = if (rmsBroken) {
-                    // Do not leave every subsequent frame at zero on HALs
-                    // that accept measurement mode but return invalid/silent RMS.
-                    if (runCatching { v?.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) }.getOrNull() == Visualizer.SUCCESS) {
-                        visualizerUsesRms = false
-                    }
-                    IslandBus.zeroLevels // discard the last normalized frame
-                } else analyzer.visualizer(
-                    data,
-                    sampleRateHz,
-                    rms,
-                    visualizerVolumeDb,
-                    visualizerSoftwareVolume,
-                )
-                if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return
-                IslandBus.update { it.copy(levels = levels) }
-                frames++; val now = SystemClock.elapsedRealtime()
-                if (now - lastRate >= 1000) {
-                    val fps = frames * 1000f / (now - lastRate)
-                    IslandBus.update { it.copy(analysisFps = fps) }
-                    frames = 0; lastRate = now
-                }
-            }
-            var listenerStatus = Visualizer.SUCCESS
-            val instance = Visualizer(session).apply {
+            var consecutiveRmsErrors = 0
+            visualizer = Visualizer(session).apply {
                 captureSize = Visualizer.getCaptureSizeRange()[1]
                 // Both routes use the same FFT + absolute RMS path. RMS is measured
                 // before normalization; normalized FFT alone loses source dynamics.
                 visualizerUsesRms = setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
                 scalingMode = if (visualizerUsesRms) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
-                listenerStatus = setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, rate: Int) = Unit
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, rate: Int) {
-                        receivedCallback.set(true)
                         if (fft != null && generation == visualizerGeneration && (session != 0 || revision == IslandBus.state.value.mediaRevision) && IslandBus.state.value.playing && !capturing.get()) {
                             // Visualizer callbacks arrive on the UI looper. Copy the
                             // reused buffer and keep blocking effect calls off it.
                             if (fftJob?.isActive == true) return
                             val data = fft.copyOf()
                             fftJob = scope.launch(Dispatchers.IO) {
-                                processFft(v, data, (rate / 1000).coerceAtLeast(8000))
+                                if (generation != visualizerGeneration) return@launch
+                                visualizerRmsStatus = if (visualizerUsesRms && v != null) {
+                                    runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
+                                } else Visualizer.ERROR_INVALID_OPERATION
+                                val rms = if (visualizerUsesRms && visualizerRmsStatus == Visualizer.SUCCESS) measurement.mRms else null
+                                visualizerRmsMb = rms
+                                val levels = if (visualizerUsesRms && rms == null) {
+                                    // Transient errors right after track switch / Visualizer attach are common;
+                                    // only switch to AS_PLAYED after repeated failures and while disabled so
+                                    // normalized FFT bytes are never decoded as AS_PLAYED.
+                                    if (++consecutiveRmsErrors >= 10 && v != null) {
+                                        val switched = runCatching {
+                                            v.enabled = false
+                                            val ok = v.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS
+                                            v.enabled = true
+                                            ok && v.scalingMode == Visualizer.SCALING_MODE_AS_PLAYED
+                                        }.getOrDefault(false)
+                                        if (switched) visualizerUsesRms = false
+                                    }
+                                    IslandBus.zeroLevels // discard the unmeasured normalized frame
+                                } else {
+                                    consecutiveRmsErrors = 0
+                                    analyzer.visualizer(data, rate / 1000, rms, visualizerVolumeDb, visualizerSoftwareVolume)
+                                }
+                                ensureActive()
+                                if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return@launch
+                                IslandBus.update { it.copy(levels = levels) }
+                                frames++; val now = SystemClock.elapsedRealtime()
+                                if (now - lastRate >= 1000) {
+                                    val fps = frames * 1000f / (now - lastRate)
+                                    IslandBus.update { it.copy(analysisFps = fps) }
+                                    frames = 0; lastRate = now
+                                }
                             }
                         }
                     }
                 }, Visualizer.getMaxCaptureRate(), false, true)
                 enabled = true
-            }
-            visualizer = instance
-            // Some OEM audio HALs accept Visualizer(0) but never fire onFftDataCapture callbacks;
-            // fall back to direct getFft() polling when callbacks do not arrive.
-            visualizerPollJob = scope.launch(Dispatchers.IO) {
-                if (listenerStatus == Visualizer.SUCCESS) delay(1200L)
-                if (receivedCallback.get() || generation != visualizerGeneration) return@launch
-                val buffer = ByteArray(instance.captureSize)
-                while (isActive && generation == visualizerGeneration && !receivedCallback.get()) {
-                    val live = IslandBus.state.value
-                    if (live.playing && !capturing.get() && (session != 0 || revision == live.mediaRevision)) {
-                        val status = runCatching { instance.getFft(buffer) }.getOrDefault(Visualizer.ERROR)
-                        if (status == Visualizer.SUCCESS) {
-                            val rateHz = runCatching { instance.samplingRate / 1000 }.getOrDefault(48000).coerceAtLeast(8000)
-                            processFft(instance, buffer.copyOf(), rateHz)
-                        }
-                    }
-                    delay(40L)
-                }
             }
             IslandBus.update { it.copy(source = if (session == 0) "実音声 · 出力FFT（共有なし）" else "実音声 · セッションFFT", message = "") }
         } catch (_: Exception) {
@@ -949,7 +913,6 @@ class IslandService : Service() {
     private fun releasePlayer() {
         visualizerGeneration++
         fftJob?.cancel()
-        visualizerPollJob?.cancel()
         visualizer?.let { runCatching { it.release() } }; visualizer = null
         player?.let { runCatching { it.release() } }; player = null
         localSession?.release(); localSession = null
