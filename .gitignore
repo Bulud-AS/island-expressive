@@ -1,0 +1,31 @@
+# Local SDK, Gradle and IDE state
+.gradle/
+.kotlin/
+.idea/
+*.iml
+**/build/
+bridge-build/
+local.properties
+gradle-local.properties
+
+# Credentials and signing material
+.env
+.env.*
+secrets.properties
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+adbkey*
+
+# Distribution and local capture artifacts
+*.apk
+*.aab
+*.apks
+*.log
+.DS_Store
+Thumbs.db

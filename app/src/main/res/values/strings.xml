@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_description">ステータスバー上にIslandを表示します。アプリ切替のアプリ名だけを使い、再生元を表示中はIslandを隠します。PayPayを検知するとこのサービスを停止し、PayPay終了後に通常表示へ復帰します。画面本文・入力内容は取得せず、他アプリの操作も行いません。</string>
+</resources>

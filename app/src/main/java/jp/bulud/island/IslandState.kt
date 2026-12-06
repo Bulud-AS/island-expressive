@@ -1,0 +1,61 @@
+package jp.bulud.island
+
+import android.graphics.Bitmap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
+
+data class IslandState(
+    val title: String = "再生中の曲はありません",
+    val artist: String = "音楽ファイルを選んでください",
+    val composer: String = "",
+    val playing: Boolean = false,
+    val artwork: Bitmap? = null,
+    val levels: List<Float> = List(9) { 0f },
+    val overlay: Boolean = false,
+    val capture: Boolean = false,
+    val source: String = "待機中",
+    val message: String = "",
+    val position: Long = 0,
+    val duration: Long = 0,
+    val local: Boolean = false,
+    val statusBarConnected: Boolean = false,
+    val analysisFps: Float = 0f,
+    val sourcePackage: String = "",
+    val mediaRevision: Long = 0,
+    val foregroundPackage: String = "",
+    val canSeek: Boolean = false,
+    val canSkipPrevious: Boolean = false,
+    val canSkipNext: Boolean = false,
+    val charging: Boolean = false,
+    val batteryLevel: Int = 0,
+    val chargingBanner: ChargingBanner? = null,
+    val expanded: Boolean = false,
+    val navigation: NavigationState = NavigationState(),
+    val clocks: List<ClockActivity> = emptyList(),
+    val call: CallActivity? = null,
+    val preview: IslandPreview? = null,
+    val nfc: NfcNotice? = null,
+    val bluetoothNotice: BluetoothNotice? = null,
+)
+
+object IslandBus {
+    val state = MutableStateFlow(IslandState())
+    val zeroLevels = List(9) { 0f }
+    internal val collapseRequests = MutableSharedFlow<DismissRequest>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val foregroundTimeline = ForegroundTimeline()
+    val foregroundEventTime get() = foregroundTimeline.latestTime
+    fun update(transform: (IslandState) -> IslandState) = state.update { old ->
+        val next = transform(old)
+        if (next.playing) next else next.copy(levels = zeroLevels)
+    }
+    fun silence() = update { it.copy(levels = zeroLevels) }
+    @Synchronized fun foreground(packageName: String, eventTime: Long = android.os.SystemClock.uptimeMillis()): Boolean {
+        if (!foregroundTimeline.accept(packageName, eventTime)) return false
+        if (packageName == state.value.foregroundPackage) return true
+        update { it.copy(foregroundPackage = packageName) }
+        collapseRequests.tryEmit(DismissRequest(eventTime))
+        return true
+    }
+}

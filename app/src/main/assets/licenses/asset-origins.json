@@ -1,0 +1,122 @@
+[
+  {
+    "path": "res/font/google_sans_flex.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/googlesansflex/GoogleSansFlex%5BROND%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf",
+    "sha256": "a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba"
+  },
+  {
+    "path": "assets/licenses/GoogleSansFlex-OFL.txt",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/googlesansflex/OFL.txt",
+    "sha256": "fc13d69f63e36d284b6e383d4d1463d8ad404f0aa065e57cf961252d51063137"
+  },
+  {
+    "path": "res/font/m_plus_rounded_regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Regular.ttf",
+    "sha256": "fd003ca21668b7f1ab5665accd1a785587b75e18b8edff65c663fa6facefd882"
+  },
+  {
+    "path": "res/font/m_plus_rounded_medium.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Medium.ttf",
+    "sha256": "8c4bf1b2b3ec7eb1956b0603197a95dafa5981e4b17053f7948d149ecc37972d"
+  },
+  {
+    "path": "res/font/m_plus_rounded_bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Bold.ttf",
+    "sha256": "c698330e24aadd0da80cab1f321eee9c052d41b66ef84e7e5379e81fb084a890"
+  },
+  {
+    "path": "assets/licenses/MPLUSRounded1c-OFL.txt",
+    "url": "https://cdn.jsdelivr.net/npm/@fontsource/m-plus-rounded-1c@5.2.10/LICENSE",
+    "sha256": "64a7bd79d7e69545e66d003153e7e4999910cbb15249a19ae2a49c472637c7e0"
+  },
+  {
+    "path": "assets/licenses/MaterialSymbols-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/LICENSE",
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+  },
+  {
+    "path": "res/drawable/ms_album.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/album/materialsymbolsrounded/album_24px.xml",
+    "sha256": "f068bdb221bf9203f6ad32b4237873132dabdc6e0436d002933be1752ee5cdcc"
+  },
+  {
+    "path": "res/drawable/ms_forward_10.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/forward_10/materialsymbolsrounded/forward_10_24px.xml",
+    "sha256": "36bfafe17eb2b55f1c7a28ea72519084380364d256f8bdf718a2db9893552ae5"
+  },
+  {
+    "path": "res/drawable/ms_pause.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/pause/materialsymbolsrounded/pause_24px.xml",
+    "sha256": "4a159d09894b0a5bc2f55a9e35c65647bfe688ffe4c755e0e7cc490bb498d1fd"
+  },
+  {
+    "path": "res/drawable/ms_play_arrow.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/play_arrow/materialsymbolsrounded/play_arrow_24px.xml",
+    "sha256": "4a6738a693e2478fad39bf9953502c07d5912a21af4367d7c9694633a5c0b4ad"
+  },
+  {
+    "path": "res/drawable/ms_replay_10.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/replay_10/materialsymbolsrounded/replay_10_24px.xml",
+    "sha256": "2c898b99692921a28754933395f14d5fe0a6d5c4cc655e58d6a4df12f3d9300d"
+  },
+  {
+    "path": "res/drawable/ms_skip_next.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/skip_next/materialsymbolsrounded/skip_next_24px.xml",
+    "sha256": "67d1890d2fcb4e6884811de8efc30c18878b363dc6b59ac3f17e60d91d7ce183"
+  },
+  {
+    "path": "res/drawable/ms_skip_previous.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/skip_previous/materialsymbolsrounded/skip_previous_24px.xml",
+    "sha256": "379f317bddd7123df8c0df3c10dab5c736ad098bc70d5efc85140848c4b2c888"
+  },
+  {
+    "path": "res/drawable/ms_check_circle.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/check_circle/materialsymbolsrounded/check_circle_24px.xml",
+    "sha256": "253b4d667333bcc27224767f079774bf2f9d80ed707e0ebe47fe2b2ddba15de2"
+  },
+  {
+    "path": "res/drawable/ms_chevron_right.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/chevron_right/materialsymbolsrounded/chevron_right_24px.xml",
+    "sha256": "c23d56920e1c1c9a3e7c697085a0b7c08365c12a5bd5440ee0b1a7312c203451"
+  },
+  {
+    "path": "res/drawable/ms_expand_less.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/expand_less/materialsymbolsrounded/expand_less_24px.xml",
+    "sha256": "cbe85e2f50262e2890dc34dcdf99e478d16e3e90014007920cd4aeb406f0322f"
+  },
+  {
+    "path": "res/drawable/ms_expand_more.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/expand_more/materialsymbolsrounded/expand_more_24px.xml",
+    "sha256": "9278235ad82aefc918d233163f8977852ed93a9b9b91e5f9654439cba9f3aad6"
+  },
+  {
+    "path": "res/drawable/ms_graphic_eq.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/graphic_eq/materialsymbolsrounded/graphic_eq_24px.xml",
+    "sha256": "7572665df3463b9f935a31a92556373d912e08d69552ebf185aed18a0ab84043"
+  },
+  {
+    "path": "res/drawable/ms_info.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/info/materialsymbolsrounded/info_24px.xml",
+    "sha256": "ee5cc2210f11c098f4cd42c1a0051f31d40a290fd6b56fbc4d68d16706416578"
+  },
+  {
+    "path": "res/drawable/ms_layers.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/layers/materialsymbolsrounded/layers_24px.xml",
+    "sha256": "3e3cf65a8e802ae3e11d94b37e309ae169c8668f8ae2cf3b7dc1bbdc1f63ac7b"
+  },
+  {
+    "path": "res/drawable/ms_library_music.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/library_music/materialsymbolsrounded/library_music_24px.xml",
+    "sha256": "c273f2603a6de9862a0c4ac772f2b457bf77513b9d87457825cc019c01515b2e"
+  },
+  {
+    "path": "res/drawable/ms_music_note.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/music_note/materialsymbolsrounded/music_note_24px.xml",
+    "sha256": "9704eb66e7ea2df8fea3749cf3522d87b63ebb752f3b2b723fa973d171aa540a"
+  },
+  {
+    "path": "res/drawable/ms_notifications.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/notifications/materialsymbolsrounded/notifications_24px.xml",
+    "sha256": "2e03f20ef028e925ca6a88ec9faf0643219d28a500a01b93f42cb2210ed5bc93"
+  }
+]

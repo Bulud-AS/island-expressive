@@ -1,0 +1,306 @@
+package jp.bulud.island
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.content.ComponentName
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import kotlin.math.abs
+
+/** Reads media sessions and supported navigation, clock, call and Wallet notifications. */
+class MusicListener : NotificationListenerService() {
+    companion object {
+        @Volatile var current: MediaController? = null
+            private set
+        @Volatile private var instance: MusicListener? = null
+        @Volatile private var diagnostic = "sessions=0 selected=none"
+        private data class PendingSeek(val token: MediaSession.Token, val position: Long, val startedAt: Long)
+        private var pendingSeek: PendingSeek? = null
+        fun diagnostics() = diagnostic
+        internal fun controlCall(call: CallActivity, control: CallControl): Boolean =
+            instance?.calls?.perform(call, control) == true
+        internal fun expectSeek(controller: MediaController, position: Long) {
+            pendingSeek = PendingSeek(controller.sessionToken, position, SystemClock.elapsedRealtime())
+        }
+        internal fun clearExpectedSeek() { pendingSeek = null }
+
+        internal fun position(controller: MediaController?, duration: Long, fallback: Long = 0L): Long {
+            val playback = controller?.playbackState ?: return fallback
+            val now = SystemClock.elapsedRealtime()
+            val actual = SessionSelection.position(playback.position, playback.lastPositionUpdateTime, now,
+                playback.playbackSpeed, SessionSelection.playing(playback.state), duration)
+            val pending = pendingSeek ?: return actual
+            if (pending.token != controller.sessionToken || now - pending.startedAt >= 1500L ||
+                (playback.lastPositionUpdateTime >= pending.startedAt && abs(actual - pending.position) <= 750L)
+            ) {
+                pendingSeek = null
+                return actual
+            }
+            return pending.position
+        }
+        fun refreshNavigation() {
+            val listener = instance ?: return
+            listener.handler.post {
+                if (!listener.connected) return@post
+                if (!MapSyncPreferences.isEnabled(listener)) {
+                    listener.clearNavigationIfLive()
+                } else {
+                    runCatching { listener.activeNotifications.orEmpty().forEach(listener::inspectNavigation) }
+                }
+            }
+        }
+        fun isNavigationKeyActive(key: String?): Boolean {
+            if (key == null) return false
+            val listener = instance ?: return false
+            return listener.activeNavKey == key && IslandBus.state.value.navigation.active && !IslandBus.state.value.navigation.demo
+        }
+        fun cancelActiveNavigation(): Boolean {
+            val listener = instance ?: return false
+            val key = listener.activeNavKey ?: return false
+            return runCatching {
+                listener.cancelNotification(key)
+                true
+            }.getOrDefault(false)
+        }
+    }
+    private lateinit var sessions: MediaSessionManager
+    private val handler = Handler(Looper.getMainLooper())
+    private val calls by lazy { CallNotifications(this, handler) }
+    private val entries = linkedMapOf<MediaSession.Token, Entry>()
+    private val notificationTokens = mutableMapOf<String, MediaSession.Token>()
+    private var activeNavKey: String? = null
+    private val clockNotifications = mutableMapOf<String, ClockActivity>()
+    private val recentWalletPurchases = linkedMapOf<String, Long>()
+    private val destroyed = mutableSetOf<MediaSession.Token>()
+    private var connected = false
+    private var nextId = 0L
+    private var selectedId: Long? = null
+    private var revision = 0L
+    private var reconciledAt = 0L
+    private inner class Entry(val controller: MediaController, val rank: Int) {
+        val id = ++nextId
+        var metadata = controller.metadata
+        var playback = controller.playbackState
+        var startedAt = 0L
+        val callback = object : MediaController.Callback() {
+            override fun onMetadataChanged(value: MediaMetadata?) { metadata = value; refresh() }
+            override fun onPlaybackStateChanged(value: PlaybackState?) { observe(value); refresh() }
+            override fun onSessionDestroyed() {
+                val token = controller.sessionToken
+                if (entries[token] === this@Entry) {
+                    destroyed += token; entries.remove(token)
+                    runCatching { controller.unregisterCallback(this) }
+                    reconcile()
+                }
+            }
+        }
+        fun observe(value: PlaybackState?) {
+            if (SessionSelection.playing(value?.state ?: 0) && !SessionSelection.playing(playback?.state ?: 0)) startedAt = SystemClock.elapsedRealtime()
+            playback = value
+        }
+    }
+    private val sessionListener = MediaSessionManager.OnActiveSessionsChangedListener { reconcile() }
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!connected) return
+            if (SystemClock.elapsedRealtime() - reconciledAt >= 2000) reconcile() else refresh()
+            handler.postDelayed(this, 500)
+        }
+    }
+    override fun onListenerConnected() {
+        if (connected) return
+        connected = true
+        instance = this
+        LocalAdb.autoConnect(this)
+        sessions = getSystemService(MediaSessionManager::class.java)
+        sessions.addOnActiveSessionsChangedListener(sessionListener, ComponentName(this, javaClass), handler)
+        runCatching {
+            val notifications = activeNotifications.orEmpty()
+            calls.initialize(notifications)
+            notifications.forEach {
+                readToken(it)?.let { token -> notificationTokens[it.key] = token }
+                inspectNavigation(it)
+                inspectClock(it)
+            }
+        }
+        reconcile()
+        handler.postDelayed(poll, 500)
+    }
+    private fun inspectNavigation(sbn: StatusBarNotification) {
+        if (!MapSyncPreferences.isEnabled(this)) return
+        if (!NavigationParser.isSupported(sbn.packageName)) return
+        val parsed = NavigationParser.fromNotification(this, sbn) ?: return
+        activeNavKey = sbn.key
+        NavigationIntentHolder.pendingIntent = sbn.notification.contentIntent
+        IslandBus.update { it.copy(navigation = parsed) }
+    }
+    private fun clearNavigationIfLive() {
+        activeNavKey = null
+        NavigationIntentHolder.clear()
+        NavigationParser.resetTracker()
+        IslandBus.update { old -> if (old.navigation.active && !old.navigation.demo) old.copy(navigation = NavigationState()) else old }
+    }
+    private fun inspectClock(sbn: StatusBarNotification) {
+        if (sbn.packageName != ClockNotification.PACKAGE) return
+        val clock = runCatching { ClockNotification.read(this, sbn, clockNotifications[sbn.key]) }.getOrNull()
+        if (clock != null) {
+            clockNotifications[sbn.key] = clock
+            publishClock()
+        } else if (clockNotifications.remove(sbn.key) != null) {
+            publishClock()
+        }
+    }
+    private fun publishClock() {
+        val active = clockNotifications.values.groupBy { it.kind }.values.map { candidates ->
+            candidates.maxWith(compareBy<ClockActivity>({ it.finished }, { it.running }, { it.sampledAtMs }))
+        }.sortedBy { it.kind.ordinal }
+        IslandBus.update { it.copy(clocks = active) }
+    }
+    private fun readToken(sbn: StatusBarNotification): MediaSession.Token? = runCatching {
+        val extras = sbn.notification.extras
+        if (Build.VERSION.SDK_INT >= 33) extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+        else @Suppress("DEPRECATION") (extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) as? MediaSession.Token)
+    }.getOrNull()
+    private fun inspectWalletPurchase(sbn: StatusBarNotification) {
+        if (!IslandBus.state.value.overlay || !WalletPurchase.isEnabled(this)) return
+        if (!getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        ) return
+        if (System.currentTimeMillis() - sbn.postTime !in 0L..10_000L) return
+        val notification = sbn.notification
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val timestamp = notification.`when`.takeIf { it > 0L } ?: sbn.postTime
+        if (recentWalletPurchases[sbn.key] == timestamp) return
+        val amount = runCatching {
+            val extras = notification.extras
+            WalletPurchase.yenAmount(
+                extras.getCharSequence(Notification.EXTRA_TITLE),
+                extras.getCharSequence(Notification.EXTRA_TEXT),
+                extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
+            )
+        }.getOrNull() ?: return
+        recentWalletPurchases[sbn.key] = timestamp
+        if (recentWalletPurchases.size > 16) recentWalletPurchases.remove(recentWalletPurchases.keys.first())
+        publishNfcNotice(this, NfcNotice.walletPurchase(amount))
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (!connected || sbn == null) return
+        if (sbn.packageName == WalletPurchase.PACKAGE) {
+            if (sbn.notification.channelId == WalletPurchase.CHANNEL) {
+                handler.post { if (connected) inspectWalletPurchase(sbn) }
+            }
+            return
+        }
+        if (sbn.notification.category == Notification.CATEGORY_CALL ||
+            sbn.packageName == IslandBus.state.value.call?.sourcePackage ||
+            runCatching {
+                sbn.notification.extras.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$CallStyle"
+            }.getOrDefault(false)
+        ) {
+            handler.post { if (connected) calls.update(sbn) }
+        }
+        if (sbn.packageName == ClockNotification.PACKAGE) {
+            handler.post { if (connected) inspectClock(sbn) }
+            return
+        }
+        if (NavigationParser.isSupported(sbn.packageName)) {
+            handler.post { if (connected) inspectNavigation(sbn) }
+        }
+        val token = readToken(sbn) ?: return
+        handler.post {
+            if (!connected) return@post
+            val previous = notificationTokens.put(sbn.key, token)
+            if (previous != token || token !in entries) reconcile() else refresh()
+        }
+    }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
+        if (sbn == null) return
+        handler.post {
+            if (connected) calls.remove(sbn.key, reason == REASON_APP_CANCEL || reason == REASON_APP_CANCEL_ALL)
+            if (sbn.key == activeNavKey) clearNavigationIfLive()
+            if (clockNotifications.remove(sbn.key) != null) publishClock()
+            if (notificationTokens.remove(sbn.key) != null && connected) reconcile()
+        }
+    }
+    private fun reconcile() {
+        if (!connected || !::sessions.isInitialized) return
+        reconciledAt = SystemClock.elapsedRealtime()
+        val active = try { sessions.getActiveSessions(ComponentName(this, javaClass)) } catch (_: SecurityException) { emptyList() }
+        val candidates = linkedMapOf<MediaSession.Token, MediaController>()
+        active.forEach { if (it.packageName != packageName) candidates[it.sessionToken] = it }
+        notificationTokens.values.forEach { token ->
+            if (token !in candidates) runCatching { MediaController(this, token) }.getOrNull()?.takeIf { it.packageName != packageName }?.let { candidates[token] = it }
+        }
+        destroyed.retainAll(candidates.keys)
+        val removed = entries.keys.filter { it !in candidates || it in destroyed }
+        removed.forEach { key -> entries.remove(key)?.let { runCatching { it.controller.unregisterCallback(it.callback) } } }
+        candidates.entries.forEachIndexed { rank, (token, controller) ->
+            if (token !in entries && token !in destroyed) runCatching {
+                Entry(controller, rank).also { entry -> entries[token] = entry; controller.registerCallback(entry.callback, handler) }
+            }
+        }
+        refresh()
+    }
+    private fun text(metadata: MediaMetadata?, vararg keys: String) = keys.asSequence().mapNotNull { metadata?.getString(it)?.takeIf(String::isNotBlank) }.firstOrNull().orEmpty()
+    private fun refresh() {
+        if (!connected) return
+        entries.values.forEach { it.observe(it.controller.playbackState) }
+        val id = SessionSelection.choose(entries.values.map { SessionCandidate(it.id, it.playback?.state ?: 0, it.playback?.lastPositionUpdateTime ?: 0, it.startedAt, it.rank) }, selectedId)
+        if (id != selectedId) { selectedId = id; revision++ }
+        val entry = entries.values.firstOrNull { it.id == id }
+        current = entry?.controller
+        diagnostic = "sessions=${entries.size} selected=${entry?.controller?.packageName ?: "none"} playbackState=${entry?.playback?.state ?: 0} notificationTokens=${notificationTokens.size} mediaRevision=$revision"
+        if (IslandBus.state.value.local) return
+        val metadata = entry?.metadata
+        val playback = entry?.playback
+        val playing = SessionSelection.playing(playback?.state ?: 0)
+        val title = text(metadata, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        val artist = text(metadata, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+        val composer = text(metadata, MediaMetadata.METADATA_KEY_COMPOSER).ifBlank { artist }
+        val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0).coerceAtLeast(0)
+        IslandBus.update { old -> old.copy(
+            title = if (entry == null) "" else title.ifBlank { "再生情報を取得中" },
+            artist = artist, composer = composer,
+            artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            playing = playing,
+            position = position(entry?.controller, duration),
+            duration = duration, sourcePackage = entry?.controller?.packageName.orEmpty(), mediaRevision = revision,
+            canSeek = duration > 0 && playback != null && playback.actions and PlaybackState.ACTION_SEEK_TO != 0L,
+            canSkipPrevious = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
+            canSkipNext = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
+        ) }
+    }
+    private fun disconnect() {
+        connected = false; if (instance === this) instance = null; handler.removeCallbacksAndMessages(null)
+        if (::sessions.isInitialized) runCatching { sessions.removeOnActiveSessionsChangedListener(sessionListener) }
+        entries.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
+        entries.clear(); notificationTokens.clear(); destroyed.clear(); selectedId = null; current = null
+        clearExpectedSeek()
+        clearNavigationIfLive()
+        clockNotifications.clear()
+        publishClock()
+        calls.clear()
+        diagnostic = "sessions=0 selected=none disconnected=true"
+        if (!IslandBus.state.value.local) IslandBus.update {
+            it.copy(playing = false, sourcePackage = "", title = "音楽連携が解除されました", artwork = null,
+                canSeek = false, canSkipPrevious = false, canSkipNext = false)
+        }
+    }
+    override fun onListenerDisconnected() {
+        disconnect()
+        val component = ComponentName(this, javaClass)
+        runCatching { if (getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(component)) requestRebind(component) }
+    }
+    override fun onDestroy() { disconnect(); super.onDestroy() }
+}
