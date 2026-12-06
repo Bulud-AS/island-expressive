@@ -12,15 +12,6 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
     private val twiddleImag = DoubleArray(size / 2) { sin(-2.0 * PI * it / size) }
     private var currentRange = SpectrumRange()
     private var edges = currentRange.edges()
-    private var hardwareVolumeDetected = false
-    private var referenceDb: Double? = null
-    private var belowReferenceFrames = 0
-
-    fun resetReference() {
-        hardwareVolumeDetected = false
-        referenceDb = null
-        belowReferenceFrames = 0
-    }
 
     fun pcm(samples: ShortArray, sampleRate: Int): List<Float> {
         require(samples.size >= size && sampleRate > 0)
@@ -52,14 +43,7 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
     }
 
     /** sampleRate is Hz; rmsMb is unnormalized power in hundredths of a decibel. */
-    fun visualizer(
-        fft: ByteArray,
-        sampleRate: Int,
-        rmsMb: Int? = null,
-        outputVolumeDb: Float = 0f,
-        softwareVolumeApplied: Boolean = true,
-        adaptiveReference: Boolean = false,
-    ): List<Float> {
+    fun visualizer(fft: ByteArray, sampleRate: Int, rmsMb: Int? = null, outputVolumeDb: Float = 0f, softwareVolumeApplied: Boolean = true): List<Float> {
         val power = DoubleArray(fft.size / 2)
         for (bin in 1 until power.size) {
             val re = fft[bin * 2].toDouble() / 128.0
@@ -73,48 +57,11 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         // Recover absolute band power from the separately measured, pre-normalization
         // RMS. A fading source therefore stays quiet instead of being boosted to full.
         // Cancel only the device volume curve when AudioFlinger actually applied it.
-        val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-60f, 0f).toDouble() else 0.0
-        if (rmsMb != null && rawAttenuationDb < -1.0 && rmsMb / 100.0 > rawAttenuationDb + 1.0) {
-            hardwareVolumeDetected = true
-        }
-        val attenuationDb = if (hardwareVolumeDetected) 0.0 else rawAttenuationDb
-        val scale = if (rmsMb == null) {
-            val boostDb = if (adaptiveReference) adaptiveBoostDb((10.0 * log10(total) - attenuationDb).coerceAtMost(0.0)) else 0.0
-            10.0.pow((-attenuationDb + boostDb) / 10.0)
-        } else {
-            val baseDb = (rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0)
-            val boostDb = if (adaptiveReference) adaptiveBoostDb(baseDb) else 0.0
-            10.0.pow((baseDb + boostDb).coerceAtMost(0.0) / 10.0) / total
-        }
+        val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-80f, 0f).toDouble() else 0.0
+        val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + 1.0) 0.0 else rawAttenuationDb
+        val scale = if (rmsMb == null) 10.0.pow(-attenuationDb / 10.0)
+            else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total
         return bands(sampleRate, fft.size) { bin -> power[bin] * scale }
-    }
-
-    private fun adaptiveBoostDb(baseDb: Double): Double {
-        if (baseDb <= -86.0) return 0.0
-        val current = referenceDb
-        val updated = when {
-            current == null -> {
-                belowReferenceFrames = 0
-                baseDb
-            }
-            baseDb > current -> {
-                belowReferenceFrames = 0
-                current + (baseDb - current) * 0.25
-            }
-            baseDb >= current - 6.0 -> {
-                belowReferenceFrames = 0
-                current + (baseDb - current) * 0.015
-            }
-            else -> {
-                belowReferenceFrames++
-                if (belowReferenceFrames >= 18 && baseDb > -82.0) current + (baseDb - current) * 0.08
-                else current
-            }
-        }
-        referenceDb = updated
-        // Leave well-calibrated outputs (around -18 dBFS and above) untouched while lifting
-        // devices whose speaker volume curve attenuates Visualizer more than getStreamVolumeDb reports.
-        return if (updated < -18.0) (-14.0 - updated).coerceIn(0.0, 54.0) else 0.0
     }
 
     private fun bands(rate: Int, n: Int, power: (Int) -> Double): List<Float> {

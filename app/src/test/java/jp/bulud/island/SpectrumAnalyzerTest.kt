@@ -61,24 +61,12 @@ class SpectrumAnalyzerTest {
         val analyzer = SpectrumAnalyzer()
         val fullVol = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = 0f, softwareVolumeApplied = true)
         val lowVolSoftware = analyzer.visualizer(data, 48000, rmsMb = -4000, outputVolumeDb = -20f, softwareVolumeApplied = true)
+        val veryLowVolSoftware = analyzer.visualizer(data, 48000, rmsMb = -8500, outputVolumeDb = -65f, softwareVolumeApplied = true)
         val bluetoothAbsVol = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = -20f, softwareVolumeApplied = false)
+        val muted = analyzer.visualizer(data, 48000, rmsMb = -2000, outputVolumeDb = Float.NEGATIVE_INFINITY, softwareVolumeApplied = true)
         assertEquals(fullVol[4], lowVolSoftware[4], 0.01f)
+        assertEquals(fullVol[4], veryLowVolSoftware[4], 0.01f)
         assertEquals(fullVol[4], bluetoothAbsVol[4], 0.01f)
-    }
-    @Test fun adaptiveReferenceStabilizesLowVolumeSpeakerOutputAndPreservesSilence() {
-        val data = ByteArray(1024); data[2 * 16] = 64
-        val analyzer = SpectrumAnalyzer()
-        val lowSpeaker = analyzer.visualizer(data, 48000, rmsMb = -5200, outputVolumeDb = -10f, softwareVolumeApplied = true, adaptiveReference = true)
-        val highSpeaker = SpectrumAnalyzer().visualizer(data, 48000, rmsMb = -1400, outputVolumeDb = 0f, softwareVolumeApplied = true, adaptiveReference = true)
-        assertEquals(highSpeaker[4], lowSpeaker[4], 0.02f)
-        val silent = analyzer.visualizer(data, 48000, rmsMb = -9600, outputVolumeDb = -10f, softwareVolumeApplied = true, adaptiveReference = true)
-        assertTrue(silent.all { it == 0f })
-    }
-    @Test fun hardwareVolumeLatchPreventsThresholdFlipping() {
-        val data = ByteArray(1024); data[2 * 16] = 64
-        val analyzer = SpectrumAnalyzer()
-        val aboveThreshold = analyzer.visualizer(data, 48000, rmsMb = -1650, outputVolumeDb = -18f, softwareVolumeApplied = true)
-        val slightlyBelow = analyzer.visualizer(data, 48000, rmsMb = -1750, outputVolumeDb = -18f, softwareVolumeApplied = true)
-        assertTrue("Expected smooth decrease instead of +16dB jump: above=${aboveThreshold[4]} below=${slightlyBelow[4]}", slightlyBelow[4] <= aboveThreshold[4])
+        assertTrue(muted.all { it == 0f })
     }
 }

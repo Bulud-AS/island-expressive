@@ -2,7 +2,7 @@
 
 Island Expressive brings an interactive, Material 3 Expressive status pill to Android. It keeps music controls and glanceable activity near the top of the screen without replacing the launcher.
 
-**Current release: 1.0 Beta-2.** This is pre-release software; behavior varies with Android versions, device manufacturers, and the apps supplying activity.
+**Current release: 1.0.** Behavior varies with Android versions, device manufacturers, and the apps supplying activity.
 
 ## Highlights
 
@@ -13,7 +13,7 @@ Island Expressive brings an interactive, Material 3 Expressive status pill to An
 
 ## Getting started
 
-**Upgrading from 1.0 Beta? You must uninstall 1.0 Beta before installing 1.0 Beta-2.** The signing key changed, so installing over the old version will not work. Uninstalling removes local app data and settings; set up your permissions and connections again after installing Beta-2.
+**Upgrading from 1.0 Beta? You must uninstall 1.0 Beta before installing 1.0.** The signing key changed, so installing over the old version will not work. Uninstalling removes local app data and settings; set up your permissions and connections again after installing 1.0.
 
 1. Install the APK from [Releases](https://github.com/Bulud-AS/island-expressive/releases), or build from source.
 2. Open Island Expressive and grant permission to display over other apps.

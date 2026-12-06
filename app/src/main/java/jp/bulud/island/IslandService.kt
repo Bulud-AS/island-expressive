@@ -57,14 +57,11 @@ class IslandService : Service() {
     private lateinit var statusBar: StatusBarControl
     private var player: MediaPlayer? = null
     private var visualizer: Visualizer? = null
-    @Volatile private var visualizerAnalyzer: SpectrumAnalyzer? = null
     private var fftJob: Job? = null
     private var visualizerPollJob: Job? = null
     @Volatile private var visualizerUsesRms = false
     @Volatile private var visualizerVolumeDb = 0f
     @Volatile private var visualizerSoftwareVolume = true
-    @Volatile private var lastSpectrumVolumeIndex = -1
-    @Volatile private var lastSpectrumDeviceType = -1
     @Volatile private var visualizerRmsMb: Int? = null
     @Volatile private var visualizerRmsStatus = Visualizer.SUCCESS
     private val captureLock = Any()
@@ -677,18 +674,14 @@ class IslandService : Service() {
 
     private fun refreshSpectrumVolume() {
         val audio = getSystemService(AudioManager::class.java)
-        var volumeIndex = -1
-        var deviceType = -1
         val result = runCatching {
             val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            volumeIndex = index
             if (index == 0 || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Pair(Float.NEGATIVE_INFINITY, true)
             else if (Build.VERSION.SDK_INT >= 33) {
                 val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
                 val device = audio.getAudioDevicesForAttributes(attributes).firstOrNull()
                 if (device == null) Pair(0f, true)
                 else {
-                    deviceType = device.type
                     val isBluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
@@ -697,13 +690,8 @@ class IslandService : Service() {
                 }
             } else Pair(0f, true)
         }.getOrDefault(Pair(0f, true))
-        val routeOrVolumeChanged = (volumeIndex >= 0 && volumeIndex != lastSpectrumVolumeIndex) ||
-            (deviceType != lastSpectrumDeviceType)
-        if (volumeIndex >= 0) lastSpectrumVolumeIndex = volumeIndex
-        lastSpectrumDeviceType = deviceType
         visualizerVolumeDb = result.first
         visualizerSoftwareVolume = result.second
-        if (routeOrVolumeChanged) visualizerAnalyzer?.resetReference()
     }
 
     private fun fftHasSignal(fft: ByteArray): Boolean {
@@ -721,7 +709,6 @@ class IslandService : Service() {
         visualizerPollJob?.cancel()
         val revision = IslandBus.state.value.mediaRevision
         visualizer?.release(); visualizer = null
-        visualizerAnalyzer = null
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             IslandBus.update { it.copy(source = "音声解析の許可が必要", message = "音声解析を許可するとスペクトラムが動きます。") }; return
         }
@@ -729,7 +716,6 @@ class IslandService : Service() {
             scope.launch(Dispatchers.IO) { refreshSpectrumVolume() }
             visualizerRmsMb = null
             val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
-            visualizerAnalyzer = analyzer
             val measurement = Visualizer.MeasurementPeakRms()
             var frames = 0; var lastRate = SystemClock.elapsedRealtime()
             var stuckSilentRmsFrames = 0
@@ -751,7 +737,6 @@ class IslandService : Service() {
                     // that accept measurement mode but return invalid/silent RMS.
                     if (runCatching { v?.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) }.getOrNull() == Visualizer.SUCCESS) {
                         visualizerUsesRms = false
-                        analyzer.resetReference()
                     }
                     IslandBus.zeroLevels // discard the last normalized frame
                 } else analyzer.visualizer(
@@ -760,7 +745,6 @@ class IslandService : Service() {
                     rms,
                     visualizerVolumeDb,
                     visualizerSoftwareVolume,
-                    adaptiveReference = true,
                 )
                 if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return
                 IslandBus.update { it.copy(levels = levels) }
@@ -967,7 +951,6 @@ class IslandService : Service() {
         fftJob?.cancel()
         visualizerPollJob?.cancel()
         visualizer?.let { runCatching { it.release() } }; visualizer = null
-        visualizerAnalyzer = null
         player?.let { runCatching { it.release() } }; player = null
         localSession?.release(); localSession = null
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }; focus = null

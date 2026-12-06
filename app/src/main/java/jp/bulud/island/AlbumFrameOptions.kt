@@ -106,10 +106,10 @@ internal data class AlbumFrameOptions(
 
         fun from(prefs: SharedPreferences): AlbumFrameOptions {
             val savedSpeed = prefs.getFloat(KEY_SPIN_SPEED, DEFAULT_SPIN_SPEED)
-            val enabled = if (prefs.contains(KEY_SPIN_ENABLED)) {
-                prefs.getBoolean(KEY_SPIN_ENABLED, false)
-            } else {
-                savedSpeed > 0.5f
+            val enabled = when {
+                prefs.contains(KEY_SPIN_ENABLED) -> prefs.getBoolean(KEY_SPIN_ENABLED, false)
+                prefs.contains(KEY_SPIN_SPEED) -> savedSpeed > 0.5f
+                else -> false
             }
             return AlbumFrameOptions(
                 shape = AlbumFrameShape.fromId(prefs.getString(KEY_SHAPE, AlbumFrameShape.Default.id)),
