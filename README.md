@@ -2,7 +2,7 @@
 
 Island Expressive brings an interactive, Material 3 Expressive status pill to Android. It keeps music controls and glanceable activity near the top of the screen without replacing the launcher.
 
-**Current release: 1.0.** Behavior varies with Android versions, device manufacturers, and the apps supplying activity.
+**Current version: 1.0.1.** Behavior varies with Android versions, device manufacturers, and the apps supplying activity.
 
 ## Highlights
 

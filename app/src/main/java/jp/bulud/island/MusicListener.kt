@@ -20,6 +20,7 @@ import kotlin.math.abs
 /** Reads media sessions and supported navigation, clock, call and Wallet notifications. */
 class MusicListener : NotificationListenerService() {
     companion object {
+        internal const val AppleMusicPackage = "com.apple.android.music"
         @Volatile var current: MediaController? = null
             private set
         @Volatile private var instance: MusicListener? = null
@@ -33,6 +34,13 @@ class MusicListener : NotificationListenerService() {
             pendingSeek = PendingSeek(controller.sessionToken, position, SystemClock.elapsedRealtime())
         }
         internal fun clearExpectedSeek() { pendingSeek = null }
+
+        internal fun isSeekPending(controller: MediaController, target: Long, duration: Long): Boolean {
+            val pending = pendingSeek ?: return false
+            if (pending.token != controller.sessionToken || pending.position != target) return false
+            position(controller, duration)
+            return pendingSeek === pending
+        }
 
         internal fun position(controller: MediaController?, duration: Long, fallback: Long = 0L): Long {
             val playback = controller?.playbackState ?: return fallback
@@ -260,7 +268,7 @@ class MusicListener : NotificationListenerService() {
         if (id != selectedId) { selectedId = id; revision++ }
         val entry = entries.values.firstOrNull { it.id == id }
         current = entry?.controller
-        diagnostic = "sessions=${entries.size} selected=${entry?.controller?.packageName ?: "none"} playbackState=${entry?.playback?.state ?: 0} notificationTokens=${notificationTokens.size} mediaRevision=$revision"
+        diagnostic = "sessions=${entries.size} selected=${entry?.controller?.packageName ?: "none"} playbackState=${entry?.playback?.state ?: 0} mediaActions=${entry?.playback?.actions ?: 0L} notificationTokens=${notificationTokens.size} mediaRevision=$revision"
         if (IslandBus.state.value.local) return
         val metadata = entry?.metadata
         val playback = entry?.playback
@@ -276,7 +284,10 @@ class MusicListener : NotificationListenerService() {
             playing = playing,
             position = position(entry?.controller, duration),
             duration = duration, sourcePackage = entry?.controller?.packageName.orEmpty(), mediaRevision = revision,
-            canSeek = duration > 0 && playback != null && playback.actions and PlaybackState.ACTION_SEEK_TO != 0L,
+            canSeek = playback != null && PlaybackMath.canSeek(
+                duration, playback.position, playback.actions and PlaybackState.ACTION_SEEK_TO != 0L,
+                entry?.controller?.packageName == AppleMusicPackage,
+            ),
             canSkipPrevious = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
             canSkipNext = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
         ) }

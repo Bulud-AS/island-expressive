@@ -51,6 +51,7 @@ class IslandService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mediaCommands = Mutex()
+    private var externalSeek: Job? = null
     private var overlay: IslandOverlay? = null
     private var applyingDisplay = false
     private val applyLatestDisplay = Runnable { refreshDisplay(IslandBus.state.value) }
@@ -613,8 +614,9 @@ class IslandService : Service() {
             local.seekTo(pos.toInt())
         } else {
             val controller = MusicListener.current ?: return
+            externalSeek?.cancel()
             MusicListener.expectSeek(controller, pos)
-            sendExternalCommand(controller, "seek", pos)
+            externalSeek = scope.launch { seekExternal(controller, state, pos) }
         }
         IslandBus.update { it.copy(position = pos) }
     }
@@ -625,24 +627,55 @@ class IslandService : Service() {
         seekTo(PlaybackMath.seekBy(current, delta, state.duration))
     }
 
+    private suspend fun seekExternal(controller: MediaController, target: IslandState, position: Long) {
+        val itemId = controller.playbackState?.activeQueueItemId
+        fun stillSelected(): Boolean {
+            val live = IslandBus.state.value
+            return !live.local && MusicListener.current?.sessionToken == controller.sessionToken &&
+                live.mediaRevision == target.mediaRevision && live.title == target.title &&
+                live.artist == target.artist && live.duration == target.duration &&
+                controller.playbackState?.activeQueueItemId == itemId
+        }
+
+        val sent = mediaCommands.withLock {
+            if (!stillSelected()) return
+            runCatching { controller.transportControls.seekTo(position) }.isSuccess
+        }
+        if (controller.packageName == MusicListener.AppleMusicPackage && StatusBarControl.hasMediaBridge) {
+            if (sent) delay(750L)
+            val retried = mediaCommands.withLock {
+                if (!stillSelected() || (sent && !MusicListener.isSeekPending(controller, position, target.duration))) return
+                withContext(Dispatchers.IO) {
+                    StatusBarControl.controlAppleMusic(controller.sessionToken, "seek", position)
+                }
+            }
+            if (retried) return
+        }
+        if (!sent && stillSelected()) {
+            MusicListener.clearExpectedSeek()
+            IslandBus.update { it.copy(message = "再生中のアプリにシーク操作を送れませんでした。") }
+        }
+    }
+
     private fun skipExternal(previous: Boolean) {
         val state = IslandBus.state.value
         if (previous && !state.canSkipPrevious || !previous && !state.canSkipNext) return
         val controller = MusicListener.current ?: return
+        externalSeek?.cancel()
         MusicListener.clearExpectedSeek()
         sendExternalCommand(controller, if (previous) "previous" else "next")
     }
 
-    private fun sendExternalCommand(controller: MediaController, requested: String, position: Long = 0L) {
+    private fun sendExternalCommand(controller: MediaController, requested: String) {
         scope.launch {
             mediaCommands.withLock {
                 if (IslandBus.state.value.local || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
                 val command = if (requested != "toggle") requested
                     else if (SessionSelection.playing(controller.playbackState?.state ?: 0)) "pause"
                     else "play"
-                val appleMusic = controller.packageName == "com.apple.android.music"
+                val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
                 val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
-                    StatusBarControl.controlAppleMusic(controller.sessionToken, command, position)
+                    StatusBarControl.controlAppleMusic(controller.sessionToken, command, 0L)
                 }
                 if (sentByBridge || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
                 runCatching {
@@ -660,11 +693,9 @@ class IslandService : Service() {
                         "pause" -> controller.transportControls.pause()
                         "previous" -> controller.transportControls.skipToPrevious()
                         "next" -> controller.transportControls.skipToNext()
-                        "seek" -> controller.transportControls.seekTo(position)
                         else -> Unit
                     }
                 }.onFailure {
-                    if (command == "seek") MusicListener.clearExpectedSeek()
                     IslandBus.update { it.copy(message = "再生中のアプリに操作を送れませんでした。") }
                 }
             }

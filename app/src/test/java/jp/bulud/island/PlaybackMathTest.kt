@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackMathTest {
+    @Test fun appleMusicCanSeekWithoutTheActionFlagOnAKnownTimeline() {
+        assertTrue(PlaybackMath.canSeek(60_000, 15_000, false, true))
+        assertTrue(PlaybackMath.canSeek(60_000, 0, false, true))
+        assertFalse(PlaybackMath.canSeek(60_000, -1, false, true))
+        assertFalse(PlaybackMath.canSeek(0, 0, false, true))
+        assertFalse(PlaybackMath.canSeek(60_000, 15_000, false, false))
+        assertTrue(PlaybackMath.canSeek(60_000, -1, true, false))
+    }
+
     @Test fun tenSecondSeekKeepsBounds() {
         assertEquals(25000L, PlaybackMath.seekBy(15000, 10000, 60000))
         assertEquals(5000L, PlaybackMath.seekBy(15000, -10000, 60000))

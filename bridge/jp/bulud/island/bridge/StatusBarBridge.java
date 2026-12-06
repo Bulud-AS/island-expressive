@@ -347,7 +347,7 @@ public final class StatusBarBridge {
                                         }
                                         break;
                                     case "seek":
-                                        if (position >= 0 && (playback.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) {
+                                        if (position >= 0) {
                                             controls.seekTo(position); sent = true;
                                         }
                                         break;
