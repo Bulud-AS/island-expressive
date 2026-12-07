@@ -115,23 +115,27 @@ class DisplayPolicyTest {
     @Test fun onboardingRequiresConnectionsAndTopOverlayBeforeSkippingOrAdvancing() {
         assertFalse(onboardingConnectionsReady(
             hasListener = true, hasAudio = false, hasBluetooth = true, requireBluetooth = true,
-            hasNotifications = true, requireNotifications = true,
+            hasNotifications = true, requireNotifications = true, hasUsageAccess = true,
         ))
         assertFalse(onboardingConnectionsReady(
             hasListener = true, hasAudio = true, hasBluetooth = false, requireBluetooth = true,
-            hasNotifications = true, requireNotifications = true,
+            hasNotifications = true, requireNotifications = true, hasUsageAccess = true,
         ))
         assertFalse(onboardingConnectionsReady(
             hasListener = true, hasAudio = true, hasBluetooth = true, requireBluetooth = true,
-            hasNotifications = false, requireNotifications = true,
+            hasNotifications = false, requireNotifications = true, hasUsageAccess = true,
         ))
         assertTrue(onboardingConnectionsReady(
             hasListener = true, hasAudio = true, hasBluetooth = false, requireBluetooth = false,
-            hasNotifications = false, requireNotifications = false,
+            hasNotifications = false, requireNotifications = false, hasUsageAccess = true,
         ))
         assertTrue(onboardingConnectionsReady(
             hasListener = true, hasAudio = true, hasBluetooth = true, requireBluetooth = true,
-            hasNotifications = true, requireNotifications = true,
+            hasNotifications = true, requireNotifications = true, hasUsageAccess = true,
+        ))
+        assertFalse(onboardingConnectionsReady(
+            hasListener = true, hasAudio = true, hasBluetooth = true, requireBluetooth = true,
+            hasNotifications = true, requireNotifications = true, hasUsageAccess = false,
         ))
         for (page in 0..OnboardingFinalStep) {
             assertFalse(canSkipOnboarding(page, hasTopOverlay = false, connectionsReady = true))
@@ -142,6 +146,7 @@ class DisplayPolicyTest {
         assertTrue(canSkipOnboarding(0, hasTopOverlay = true, connectionsReady = true))
         assertFalse(canSkipOnboarding(OnboardingConnectionsStep, hasTopOverlay = true, connectionsReady = true))
         assertFalse(canSkipOnboarding(OnboardingTopOverlayStep, hasTopOverlay = true, connectionsReady = true))
+        assertFalse(canSkipOnboarding(OnboardingAdvancedStep, hasTopOverlay = true, connectionsReady = true))
         assertTrue(canSkipOnboarding(OnboardingFinalStep, hasTopOverlay = true, connectionsReady = true))
     }
 }

@@ -928,8 +928,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         return centeredIslandFrame(screen, 12f, center, screen - 24f, 0f, 0f)
     }
     private fun expandedWidthDp(): Float = expandedFrame().width
-    private fun compactHeightDp(): Float = prefs.getFloat("height", 48f).coerceIn(16f, 80f)
-    private fun musicPanelHeightDp(): Float = prefs.getFloat("expanded_height", 208f).coerceIn(208f, 340f)
+    private fun compactHeightDp(): Float = prefs.getFloat("height", DefaultIslandHeightDp).coerceIn(16f, 80f)
+    private fun musicPanelHeightDp(): Float = prefs.getFloat("expanded_height", DefaultIslandExpandedHeightDp).coerceIn(208f, 340f)
     private fun cameraDepthDp(): Float = ((cutout?.bottom ?: params.y) - params.y).coerceAtLeast(0) / density
     private fun expandedReadoutInset(base: Float, stacked: Boolean): Float {
         val depth = cameraDepthDp()
@@ -991,8 +991,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         return if (id > 0) context.resources.getDimensionPixelSize(id) else px(36f)
     }
     private fun baseWindowTopPx(): Int =
-        if (windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) px(prefs.getFloat("top", 8f))
-        else max(statusBarHeightPx(), px(prefs.getFloat("top", 8f)))
+        max(minWindowTopPx(), px(prefs.getFloat("top", DefaultIslandTopDp)))
     private fun minWindowTopPx(): Int =
         if (windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) 0 else statusBarHeightPx()
     private fun desiredWindowTopPx(notice: NfcNotice? = state.nfc): Int {
@@ -1019,7 +1018,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         }
     }
     private fun visualWindowHeight(minHeight: Int = 0): Int {
-        val baseExpanded = ceil(px(max(prefs.getFloat("expanded_height", 208f).coerceIn(208f, 340f), 324f)) * 1.04f).toInt()
+        val baseExpanded = ceil(px(max(musicPanelHeightDp(), 324f)) * 1.04f).toInt()
         val stacked = stackedCompanion()
         val companionHeight = if (stacked != null) px(expandedHeightDp(stacked)) else 0
         val stackOffset = if (stacked != null) stackedOffsetPx() else 0
@@ -1413,7 +1412,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     }
     private fun action(action: String) {
         if (state.preview?.music == null) {
-            IslandService.send(context, action)
+            IslandService.current?.controlMedia(action)
             return
         }
         IslandBus.update { live ->
@@ -1439,8 +1438,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 live.copy(preview = preview.copy(music = sample.seekTo(position)))
             }
         } else {
-            context.startForegroundService(Intent(context, IslandService::class.java)
-                .setAction(IslandService.SEEK).putExtra("position", position))
+            IslandService.current?.controlMedia(IslandService.SEEK, position)
         }
     }
     private fun openSource() {
@@ -1975,7 +1973,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
 
             val auroraEnabled = remember(version) { prefs.getBoolean("aurora_bg", false) }
-            val baseExpandedPx = remember(version) { px(prefs.getFloat("expanded_height", 208f).coerceIn(208f, 340f)).toFloat() }
+            val baseExpandedPx = remember(version) { px(musicPanelHeightDp()).toFloat() }
             val auroraPhaseState = if (auroraEnabled && !reduced && expandedInMotion && !charging) {
                 rememberInfiniteTransition(label = "aurora").animateFloat(
                     initialValue = 0f,

@@ -19,6 +19,12 @@ class PlaybackMathTest {
         assertEquals(0L, PlaybackMath.seekBy(3000, -10000, 60000))
         assertEquals(60000L, PlaybackMath.seekBy(57000, 10000, 60000))
     }
+    @Test fun appleMusicTracksCanSkipWithAnIncompleteActionMask() {
+        assertTrue(PlaybackMath.canSkip(60_000, false, true))
+        assertFalse(PlaybackMath.canSkip(0, false, true))
+        assertFalse(PlaybackMath.canSkip(60_000, false, false))
+        assertTrue(PlaybackMath.canSkip(0, true, false))
+    }
     @Test fun onlyTheSourceAppSuppressesTheIsland() {
         assertTrue(PlaybackMath.hideForSource("music.app", "music.app"))
         assertFalse(PlaybackMath.hideForSource("music.app", "launcher.app"))

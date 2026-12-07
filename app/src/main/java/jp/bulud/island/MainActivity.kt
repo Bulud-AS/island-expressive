@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
         permissionsVersion++
         IslandService.current?.onHostActivityTransition()
         IslandBus.foreground(packageName)
+        MusicListener.rebindIfGranted(this)
         if (AccessibilityControl.isSuspendedForPayPay(this)) {
             AccessibilityControl.resumeAfterPayPay(this)
             if (IslandBus.state.value.overlay) IslandService.send(this, IslandService.POSITION)
@@ -134,10 +135,8 @@ class MainActivity : ComponentActivity() {
                 if (sample != null) IslandBus.update { it.copy(preview = sample) }
                 IslandService.send(this, IslandService.START)
             }
-        } else if (!IslandBus.state.value.overlay && IslandService.overlayRequested(this) &&
-            Settings.canDrawOverlays(this)
-        ) {
-            IslandService.send(this, IslandService.START)
+        } else {
+            IslandService.restoreIfRequested(this)
         }
     }
 
@@ -341,11 +340,11 @@ class MainActivity : ComponentActivity() {
                 val state by stateFlow.collectAsStateWithLifecycle(initialValue = IslandBus.state.value)
                 val spectrum by SpectrumPreferences.options.collectAsState()
 
-                var top by remember { mutableFloatStateOf(prefs.getFloat("top", 8f)) }
+                var top by remember { mutableFloatStateOf(prefs.getFloat("top", DefaultIslandTopDp)) }
                 var width by remember { mutableFloatStateOf(prefs.getFloat("width", 208f)) }
                 var horizontal by remember { mutableFloatStateOf(prefs.getFloat("horizontal", 0f)) }
-                var height by remember { mutableFloatStateOf(prefs.getFloat("height", 48f)) }
-                var expandedHeight by remember { mutableFloatStateOf(prefs.getFloat("expanded_height", 226f)) }
+                var height by remember { mutableFloatStateOf(prefs.getFloat("height", DefaultIslandHeightDp)) }
+                var expandedHeight by remember { mutableFloatStateOf(prefs.getFloat("expanded_height", DefaultIslandExpandedHeightDp)) }
                 var clockExpandedHeight by remember {
                     mutableFloatStateOf(
                         prefs.getFloat(ClockExpandedHeightPreference, DefaultClockExpandedHeightDp)
@@ -357,11 +356,7 @@ class MainActivity : ComponentActivity() {
                 val hasTopOverlay = remember(permissionsVersion) {
                     AccessibilityControl.isEnabled(this) || AccessibilityControl.isSuspendedForPayPay(this)
                 }
-                val hasListener = remember(permissionsVersion) {
-                    Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-                        ?.split(':')
-                        ?.any { ComponentName.unflattenFromString(it)?.packageName == packageName } == true
-                }
+                val hasListener = remember(permissionsVersion) { MusicListener.hasAccess(this) }
                 val hasAudio = remember(permissionsVersion) { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
                 val hasBluetooth = remember(permissionsVersion) { hasBluetoothConnectionPermission(this) }
                 val hasNotifications = remember(permissionsVersion) { Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
@@ -431,6 +426,9 @@ class MainActivity : ComponentActivity() {
                         hasAudio = hasAudio,
                         hasBluetooth = hasBluetooth,
                         hasNotifications = hasNotifications,
+                        hasUsageAccess = hasUsageAccess,
+                        mapSync = mapSync,
+                        walletAmount = prefs.getBoolean(WalletPurchase.SHOW_AMOUNT_PREF, true),
                         onPalette = ::selectPalette,
                         onEnable = ::enableOverlay,
                         onEnableTopOverlay = { enableTopOverlay(openSettingsIfNeeded = true) },
@@ -438,6 +436,15 @@ class MainActivity : ComponentActivity() {
                         onRequestAudio = ::requestAudioPermission,
                         onRequestBluetooth = ::requestBluetoothPermission,
                         onRequestNotifications = ::requestNotificationsPermission,
+                        onOpenUsageAccess = { ForegroundMonitor.openUsageAccessSettings(this) },
+                        onSaveConnections = { syncNavigation, showWalletAmount ->
+                            mapSync = syncNavigation
+                            walletAmount = showWalletAmount
+                            MapSyncPreferences.setEnabled(this, syncNavigation)
+                            if (!syncNavigation) IslandBus.update { it.copy(navigation = NavigationState()) }
+                            prefs.edit().putBoolean(WalletPurchase.SHOW_AMOUNT_PREF, showWalletAmount).apply()
+                            MusicListener.refreshNavigation()
+                        },
                     ) {
                         prefs.edit().putBoolean(SettingsOnboardingPreference, true).apply()
                         showOnboarding = false

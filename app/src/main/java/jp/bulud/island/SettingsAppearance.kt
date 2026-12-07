@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 internal const val SettingsPalettePreference = "settings_palette"
 internal const val SettingsThemePreference = "settings_theme"
 internal const val SettingsOnboardingPreference = "settings_onboarding_complete"
+internal const val DefaultIslandTopDp = 6f
+internal const val DefaultIslandHeightDp = 24f
+internal const val DefaultIslandExpandedHeightDp = 208f
 
 internal enum class SettingsTheme(val label: String) {
     System("端末に合わせる"), Light("ライト"), Dark("ダーク");

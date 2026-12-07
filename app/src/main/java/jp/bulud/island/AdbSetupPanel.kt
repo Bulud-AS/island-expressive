@@ -44,7 +44,7 @@ internal object AdbSettings {
 }
 
 @Composable
-internal fun LocalAdbPanel() {
+internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
     val context = LocalContext.current
     val state by LocalAdb.state.collectAsState()
     val island by IslandBus.state.collectAsState()
@@ -238,17 +238,6 @@ internal fun LocalAdbPanel() {
                     }
                     if (showAdvanced) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SegmentedSwitchItem(
-                                title = "ワイヤレスデバッグを自動でオンにする",
-                                description = "明示的にオンにした場合のみ、再接続時に自動で有効化します",
-                                checked = autoEnableWireless,
-                                onCheckedChange = {
-                                    autoEnableWireless = it
-                                    LocalAdb.setAutoEnableWirelessEnabled(context, it)
-                                },
-                                index = 0,
-                                count = 1,
-                            )
                             OutlinedTextField(
                                 value = connectionPort,
                                 onValueChange = { connectionPort = it.filter(Char::isDigit).take(5) },
@@ -266,6 +255,20 @@ internal fun LocalAdbPanel() {
                         }
                     }
                 }
+            }
+
+            if (paired && (duringOnboarding || showAdvanced)) {
+                SegmentedSwitchItem(
+                    title = "ワイヤレスデバッグを自動でオンにする",
+                    description = "オンにすると、端末内ADBの再接続時に有効化します",
+                    checked = autoEnableWireless,
+                    onCheckedChange = {
+                        autoEnableWireless = it
+                        LocalAdb.setAutoEnableWirelessEnabled(context, it)
+                    },
+                    index = 0,
+                    count = 1,
+                )
             }
 
             if (state.busy) {

@@ -369,5 +369,7 @@ class StatusBarProvider : ContentProvider() {
 class RestoreStatusBarReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         StatusBarControl.restore(context)
+        MusicListener.rebindIfGranted(context)
+        IslandService.restoreIfRequested(context)
     }
 }

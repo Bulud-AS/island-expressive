@@ -2,6 +2,7 @@ package jp.bulud.island
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -15,6 +16,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import kotlin.math.abs
 
 /** Reads media sessions and supported navigation, clock, call and Wallet notifications. */
@@ -24,10 +26,21 @@ class MusicListener : NotificationListenerService() {
         @Volatile var current: MediaController? = null
             private set
         @Volatile private var instance: MusicListener? = null
+        internal val isConnected: Boolean get() = instance != null
         @Volatile private var diagnostic = "sessions=0 selected=none"
         private data class PendingSeek(val token: MediaSession.Token, val position: Long, val startedAt: Long)
         private var pendingSeek: PendingSeek? = null
         fun diagnostics() = diagnostic
+        internal fun hasAccess(context: Context): Boolean =
+            context.getSystemService(NotificationManager::class.java)
+                .isNotificationListenerAccessGranted(ComponentName(context, MusicListener::class.java))
+
+        internal fun rebindIfGranted(context: Context) {
+            if (isConnected) return
+            runCatching {
+                if (hasAccess(context)) requestRebind(ComponentName(context, MusicListener::class.java))
+            }.onFailure { Log.w("IslandMusicListener", "Could not rebind notification listener", it) }
+        }
         internal fun controlCall(call: CallActivity, control: CallControl): Boolean =
             instance?.calls?.perform(call, control) == true
         internal fun expectSeek(controller: MediaController, position: Long) {
@@ -129,6 +142,7 @@ class MusicListener : NotificationListenerService() {
         if (connected) return
         connected = true
         instance = this
+        IslandService.restoreIfRequested(this)
         LocalAdb.autoConnect(this)
         sessions = getSystemService(MediaSessionManager::class.java)
         sessions.addOnActiveSessionsChangedListener(sessionListener, ComponentName(this, javaClass), handler)
@@ -277,6 +291,8 @@ class MusicListener : NotificationListenerService() {
         val artist = text(metadata, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
         val composer = text(metadata, MediaMetadata.METADATA_KEY_COMPOSER).ifBlank { artist }
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0).coerceAtLeast(0)
+        val isAppleMusic = playback != null && entry?.controller?.packageName == AppleMusicPackage
+        val actions = playback?.actions ?: 0L
         IslandBus.update { old -> old.copy(
             title = if (entry == null) "" else title.ifBlank { "再生情報を取得中" },
             artist = artist, composer = composer,
@@ -285,11 +301,10 @@ class MusicListener : NotificationListenerService() {
             position = position(entry?.controller, duration),
             duration = duration, sourcePackage = entry?.controller?.packageName.orEmpty(), mediaRevision = revision,
             canSeek = playback != null && PlaybackMath.canSeek(
-                duration, playback.position, playback.actions and PlaybackState.ACTION_SEEK_TO != 0L,
-                entry?.controller?.packageName == AppleMusicPackage,
+                duration, playback.position, actions and PlaybackState.ACTION_SEEK_TO != 0L, isAppleMusic,
             ),
-            canSkipPrevious = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
-            canSkipNext = (playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
+            canSkipPrevious = PlaybackMath.canSkip(duration, actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L, isAppleMusic),
+            canSkipNext = PlaybackMath.canSkip(duration, actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L, isAppleMusic),
         ) }
     }
     private fun disconnect() {
@@ -310,8 +325,7 @@ class MusicListener : NotificationListenerService() {
     }
     override fun onListenerDisconnected() {
         disconnect()
-        val component = ComponentName(this, javaClass)
-        runCatching { if (getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(component)) requestRebind(component) }
+        rebindIfGranted(this)
     }
     override fun onDestroy() { disconnect(); super.onDestroy() }
 }

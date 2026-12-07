@@ -13,6 +13,7 @@ import android.media.session.MediaController
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import kotlinx.coroutines.*
@@ -28,6 +29,11 @@ class IslandService : Service() {
         private const val OverlayRequested = "overlay_requested"
         internal fun overlayRequested(context: Context): Boolean =
             context.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean(OverlayRequested, false)
+        internal fun restoreIfRequested(context: Context) {
+            if (!overlayRequested(context) || IslandBus.state.value.overlay || !Settings.canDrawOverlays(context)) return
+            runCatching { context.startForegroundService(Intent(context, IslandService::class.java)) }
+                .onFailure { Log.w("IslandService", "Could not restore overlay", it) }
+        }
         internal var current: IslandService? = null
             private set
         const val START = "island.START"
@@ -52,6 +58,7 @@ class IslandService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mediaCommands = Mutex()
     private var externalSeek: Job? = null
+    private var lastMediaControl = "none"
     private var overlay: IslandOverlay? = null
     private var applyingDisplay = false
     private val applyLatestDisplay = Runnable { refreshDisplay(IslandBus.state.value) }
@@ -416,14 +423,8 @@ class IslandService : Service() {
                 PLAY -> intent.data?.let { play(it) }
                 DEMO -> playAsset("orbit.wav", "Orbit", "Island Studio · オリジナル音源")
                 TEST -> playAsset("frequency-check.wav", "低音 → 中音 → 高音", "音域チェック · 100 / 750 / 6000 Hz")
-                TOGGLE -> toggle()
-                SEEK -> {
-                    seekTo(intent.getLongExtra("position", 0))
-                }
-                BACK_TEN -> seekBy(-10000)
-                FORWARD_TEN -> seekBy(10000)
-                PREVIOUS -> if (IslandBus.state.value.local) seekTo(0) else skipExternal(previous = true)
-                NEXT -> if (!IslandBus.state.value.local) skipExternal(previous = false)
+                TOGGLE, SEEK, BACK_TEN, FORWARD_TEN, PREVIOUS, NEXT ->
+                    controlMedia(intent.action.orEmpty(), intent.getLongExtra("position", 0L))
                 EXTERNAL -> { releasePlayer(); IslandBus.update { it.copy(local = false, playing = false, title = "音楽を待っています", artist = "音楽アプリで曲を再生してください", artwork = null, duration = 0, position = 0, canSeek = false, canSkipPrevious = false, canSkipNext = false) } }
                 RESUME_PAYMENT -> {
                     IslandBus.foreground(packageName)
@@ -627,6 +628,24 @@ class IslandService : Service() {
         seekTo(PlaybackMath.seekBy(current, delta, state.duration))
     }
 
+    internal fun controlMedia(action: String, position: Long = 0L) {
+        lastMediaControl = "$action at ${SystemClock.elapsedRealtime()}"
+        runCatching<Unit> {
+            when (action) {
+                TOGGLE -> toggle()
+                SEEK -> seekTo(position)
+                BACK_TEN -> seekBy(-10_000L)
+                FORWARD_TEN -> seekBy(10_000L)
+                PREVIOUS -> if (IslandBus.state.value.local) seekTo(0) else skipExternal(previous = true)
+                NEXT -> if (!IslandBus.state.value.local) skipExternal(previous = false)
+                else -> Unit
+            }
+        }.onFailure {
+            Log.w("IslandService", "Could not handle $action", it)
+            IslandBus.update { state -> state.copy(message = "再生操作を完了できませんでした。") }
+        }
+    }
+
     private suspend fun seekExternal(controller: MediaController, target: IslandState, position: Long) {
         val itemId = controller.playbackState?.activeQueueItemId
         fun stillSelected(): Boolean {
@@ -673,17 +692,15 @@ class IslandService : Service() {
                 val command = if (requested != "toggle") requested
                     else if (SessionSelection.playing(controller.playbackState?.state ?: 0)) "pause"
                     else "play"
-                val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
-                val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
+                val applePlayPause = controller.packageName == MusicListener.AppleMusicPackage && requested == "toggle"
+                val sentByBridge = applePlayPause && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
                     StatusBarControl.controlAppleMusic(controller.sessionToken, command, 0L)
                 }
                 if (sentByBridge || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
                 runCatching {
-                    val key = if (appleMusic) when (command) {
+                    val key = if (applePlayPause) when (command) {
                         "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
                         "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
-                        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
                         else -> null
                     } else null
                     if (key != null && controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))) {
@@ -957,7 +974,8 @@ class IslandService : Service() {
     override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         val state = IslandBus.state.value
         writer.println("overlay=${state.overlay} playing=${state.playing} capture=${state.capture} local=${state.local} statusBarConnected=${state.statusBarConnected} mediaBridge=${StatusBarControl.hasMediaBridge}")
-        writer.println("mediaPositionMs=${state.position} mediaDurationMs=${state.duration} canSkipPrevious=${state.canSkipPrevious} canSkipNext=${state.canSkipNext}")
+        writer.println("overlayRequested=${overlayRequested(this)} notificationAccess=${MusicListener.hasAccess(this)} listenerConnected=${MusicListener.isConnected}")
+        writer.println("mediaPositionMs=${state.position} mediaDurationMs=${state.duration} canSkipPrevious=${state.canSkipPrevious} canSkipNext=${state.canSkipNext} lastMediaControl=$lastMediaControl")
         val sample = state.preview
         val previewName = listOfNotNull(
             "charging".takeIf { sample?.charging != null },

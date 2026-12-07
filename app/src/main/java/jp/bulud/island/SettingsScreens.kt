@@ -328,7 +328,8 @@ internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, ho
 
 internal const val OnboardingConnectionsStep = 2
 internal const val OnboardingTopOverlayStep = 3
-internal const val OnboardingFinalStep = 4
+internal const val OnboardingAdvancedStep = 4
+internal const val OnboardingFinalStep = 5
 
 internal fun onboardingConnectionsReady(
     hasListener: Boolean,
@@ -337,8 +338,10 @@ internal fun onboardingConnectionsReady(
     requireBluetooth: Boolean,
     hasNotifications: Boolean,
     requireNotifications: Boolean,
+    hasUsageAccess: Boolean,
 ): Boolean = hasListener &&
     hasAudio &&
+    hasUsageAccess &&
     (!requireBluetooth || hasBluetooth) &&
     (!requireNotifications || hasNotifications)
 
@@ -346,7 +349,8 @@ internal fun canSkipOnboarding(
     page: Int,
     hasTopOverlay: Boolean,
     connectionsReady: Boolean = true,
-): Boolean = hasTopOverlay && connectionsReady && page != OnboardingConnectionsStep && page != OnboardingTopOverlayStep
+): Boolean = hasTopOverlay && connectionsReady &&
+    page != OnboardingConnectionsStep && page != OnboardingTopOverlayStep && page != OnboardingAdvancedStep
 
 internal fun canAdvanceFromOnboardingTopOverlay(hasTopOverlay: Boolean): Boolean = hasTopOverlay
 
@@ -361,6 +365,9 @@ internal fun SettingsOnboarding(
     hasAudio: Boolean,
     hasBluetooth: Boolean,
     hasNotifications: Boolean,
+    hasUsageAccess: Boolean,
+    mapSync: Boolean,
+    walletAmount: Boolean,
     onPalette: (SettingsPalette) -> Unit,
     onEnable: () -> Unit,
     onEnableTopOverlay: () -> Unit,
@@ -368,11 +375,15 @@ internal fun SettingsOnboarding(
     onRequestAudio: () -> Unit,
     onRequestBluetooth: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
+    onSaveConnections: (Boolean, Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     var waitingForStart by rememberSaveable { mutableStateOf(false) }
     var waitingForTopOverlay by rememberSaveable { mutableStateOf(false) }
+    var setupMapSync by rememberSaveable { mutableStateOf(mapSync) }
+    var setupWalletAmount by rememberSaveable { mutableStateOf(walletAmount) }
     val showBluetooth = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val showNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val connectionsReady = onboardingConnectionsReady(
@@ -382,12 +393,13 @@ internal fun SettingsOnboarding(
         requireBluetooth = showBluetooth,
         hasNotifications = hasNotifications,
         requireNotifications = showNotifications,
+        hasUsageAccess = hasUsageAccess,
     )
     val effect = expressiveEffectsSpec<Float>()
     LaunchedEffect(hasTopOverlay, waitingForTopOverlay, page) {
         if (hasTopOverlay && waitingForTopOverlay && page == OnboardingTopOverlayStep) {
             waitingForTopOverlay = false
-            page = OnboardingFinalStep
+            page = OnboardingAdvancedStep
         }
     }
     LaunchedEffect(active, waitingForStart, hasTopOverlay, connectionsReady) {
@@ -405,9 +417,11 @@ internal fun SettingsOnboarding(
             !hasAudio -> "音声解析（ビジュアライザー）を許可"
             showBluetooth && !hasBluetooth -> "Bluetoothを許可"
             showNotifications && !hasNotifications -> "実行状態の通知を許可"
+            !hasUsageAccess -> "使用状況へのアクセスを許可"
             else -> "次へ"
         }
         OnboardingTopOverlayStep -> if (hasTopOverlay) "次へ" else "上部表示をオンにする"
+        OnboardingAdvancedStep -> "この設定で進む"
         else -> when {
             !connectionsReady -> "必須の連携を設定する"
             !hasTopOverlay -> "上部表示をオンにする"
@@ -434,13 +448,18 @@ internal fun SettingsOnboarding(
                                     !hasAudio -> onRequestAudio()
                                     showBluetooth && !hasBluetooth -> onRequestBluetooth()
                                     showNotifications && !hasNotifications -> onRequestNotifications()
+                                    !hasUsageAccess -> onOpenUsageAccess()
                                     else -> page = OnboardingTopOverlayStep
                                 }
                                 OnboardingTopOverlayStep -> if (canAdvanceFromOnboardingTopOverlay(hasTopOverlay)) {
-                                    page = OnboardingFinalStep
+                                    page = OnboardingAdvancedStep
                                 } else {
                                     waitingForTopOverlay = true
                                     onEnableTopOverlay()
+                                }
+                                OnboardingAdvancedStep -> {
+                                    onSaveConnections(setupMapSync, setupWalletAmount)
+                                    page = OnboardingFinalStep
                                 }
                                 else -> when {
                                     !connectionsReady -> page = OnboardingConnectionsStep
@@ -488,12 +507,13 @@ internal fun SettingsOnboarding(
                     label = "onboardingStep",
                 ) { step ->
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                        if (step != OnboardingConnectionsStep && step != OnboardingTopOverlayStep) SettingsIslandPreview(animateShowcase = step == 0)
+                        if (step == 0 || step == 1 || step == OnboardingFinalStep) SettingsIslandPreview(animateShowcase = step == 0)
                         val title = when (step) {
                             0 -> "Island Expressive"
                             1 -> "配色を選ぶ"
                             OnboardingConnectionsStep -> "機能を連携する"
                             OnboardingTopOverlayStep -> "Islandの上部表示をオンにする"
+                            OnboardingAdvancedStep -> "追加の連携を設定する"
                             else -> "Islandを有効にする"
                         }
                         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLargeEmphasized)
@@ -506,7 +526,7 @@ internal fun SettingsOnboarding(
                             OnboardingConnectionsStep -> {
                                 Text("音楽の波形表示やナビ・Bluetooth連携を正しく動かすため、最初にすべての連携を設定します。",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                val totalItems = 2 + (if (showBluetooth) 1 else 0) + (if (showNotifications) 1 else 0)
+                                val totalItems = 3 + (if (showBluetooth) 1 else 0) + (if (showNotifications) 1 else 0)
                                 var itemIndex = 0
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     SegmentedActionItem(
@@ -553,6 +573,16 @@ internal fun SettingsOnboarding(
                                             icon = Symbols.Info,
                                         )
                                     }
+                                    SegmentedActionItem(
+                                        title = "使用状況へのアクセス",
+                                        subtitle = "再生元のアプリを表示中はIslandを隠します",
+                                        badge = if (hasUsageAccess) "許可済み" else "必須",
+                                        positive = hasUsageAccess,
+                                        onClick = onOpenUsageAccess,
+                                        index = itemIndex,
+                                        count = totalItems,
+                                        icon = Symbols.Smartphone,
+                                    )
                                 }
                             }
                             OnboardingTopOverlayStep -> {
@@ -577,6 +607,32 @@ internal fun SettingsOnboarding(
                                     count = 1,
                                     icon = Symbols.Layers,
                                 )
+                            }
+                            OnboardingAdvancedStep -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    SegmentedSwitchItem(
+                                        title = "ナビゲーションを同期",
+                                        description = "次に曲がる方向や距離を表示します",
+                                        checked = setupMapSync,
+                                        onCheckedChange = { setupMapSync = it },
+                                        index = 0,
+                                        count = 2,
+                                        icon = Symbols.Layers,
+                                    )
+                                    SegmentedSwitchItem(
+                                        title = "購入金額を表示",
+                                        description = "Google ウォレットの購入通知に含まれる金額を表示します",
+                                        checked = setupWalletAmount,
+                                        onCheckedChange = { setupWalletAmount = it },
+                                        index = 1,
+                                        count = 2,
+                                        icon = Symbols.NotificationsNone,
+                                    )
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    SettingsHeading("端末内ADB")
+                                    LocalAdbPanel(duringOnboarding = true)
+                                }
                             }
                             else -> Text(
                                 if (hasOverlay) "準備ができました。Islandをオンにしてホームへ進みます。"
