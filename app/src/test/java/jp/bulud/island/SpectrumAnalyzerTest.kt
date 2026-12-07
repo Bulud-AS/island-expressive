@@ -83,13 +83,20 @@ class SpectrumAnalyzerTest {
         assertEquals(Float.NEGATIVE_INFINITY, resolveSpectrumVolumeDb(0, 0, 16, -61.0f, -48.33f, -61.0f))
 
         // Measured Magic V3 Apple Music RMS at vol 2 (-58.0 dB), vol 7 (-33.0 dB), vol 12 (-19.9 dB)
-        // should produce consistent bars across volumes.
+        // should produce consistent, calmer bars on estimated speaker curves while keeping standard paths unchanged.
+        assertFalse(hasBrokenOemVolumeCurve(-21.5f, 0f))
+        assertTrue(hasBrokenOemVolumeCurve(-56.2f, -48.33f))
         val data = ByteArray(1024); data[2 * 16] = 64
         val analyzer = SpectrumAnalyzer()
-        val low = analyzer.visualizer(data, 48000, rmsMb = -5800, outputVolumeDb = vol2Db, softwareVolumeApplied = true)[4]
-        val mid = analyzer.visualizer(data, 48000, rmsMb = -3300, outputVolumeDb = vol7Db, softwareVolumeApplied = true)[4]
-        val high = analyzer.visualizer(data, 48000, rmsMb = -1990, outputVolumeDb = vol12Db, softwareVolumeApplied = true)[4]
+        val low = analyzer.visualizer(data, 48000, rmsMb = -5800, outputVolumeDb = vol2Db, softwareVolumeApplied = true, estimatedSpeakerCurve = true)[4]
+        val mid = analyzer.visualizer(data, 48000, rmsMb = -3300, outputVolumeDb = vol7Db, softwareVolumeApplied = true, estimatedSpeakerCurve = true)[4]
+        val high = analyzer.visualizer(data, 48000, rmsMb = -1990, outputVolumeDb = vol12Db, softwareVolumeApplied = true, estimatedSpeakerCurve = true)[4]
+        val standard = analyzer.visualizer(data, 48000, rmsMb = -3300, outputVolumeDb = vol7Db, softwareVolumeApplied = true, estimatedSpeakerCurve = false)[4]
+        val bluetooth = analyzer.visualizer(data, 48000, rmsMb = -1200, outputVolumeDb = vol7Db, softwareVolumeApplied = false, estimatedSpeakerCurve = true)[4]
+        val standardBluetooth = analyzer.visualizer(data, 48000, rmsMb = -1200, outputVolumeDb = vol7Db, softwareVolumeApplied = false, estimatedSpeakerCurve = false)[4]
         assertTrue("low=$low should be active", low > 0.5f)
+        assertTrue("estimated speaker curve ($mid) should be calmer than standard ($standard)", mid < standard)
+        assertEquals(standardBluetooth, bluetooth, 0.001f)
         assertEquals(mid, low, 0.12f)
         assertEquals(mid, high, 0.12f)
     }

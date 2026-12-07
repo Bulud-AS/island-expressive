@@ -6,7 +6,7 @@
 
 **Island Expressive** brings an interactive, Material 3 Expressive status pill to Android. It places live media controls, navigation cues, timers, calls, and system indicators near the top of your screen around the camera cutout—without replacing your launcher.
 
-- **Current version:** `1.1`
+- **Current version:** `1.1.1`
 - **Supported Android versions:** Android 10 (API 29) and later (targeting Android 16 / API 36)
 - **Languages:** Follow device, 日本語 (Japanese), English, 简体中文 (Simplified Chinese), Español (Spanish)
 

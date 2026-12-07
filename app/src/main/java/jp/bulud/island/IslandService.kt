@@ -71,6 +71,7 @@ class IslandService : Service() {
     @Volatile private var visualizerUsesRms = false
     @Volatile private var visualizerVolumeDb = 0f
     @Volatile private var visualizerSoftwareVolume = true
+    @Volatile private var visualizerEstimatedSpeakerCurve = false
     @Volatile private var visualizerRmsMb: Int? = null
     @Volatile private var visualizerRmsStatus = Visualizer.SUCCESS
     private val captureLock = Any()
@@ -765,11 +766,11 @@ class IslandService : Service() {
             val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             val minIndex = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
             val maxIndex = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            if (index <= minIndex || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Pair(Float.NEGATIVE_INFINITY, true)
+            if (index <= minIndex || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Triple(Float.NEGATIVE_INFINITY, true, false)
             else if (Build.VERSION.SDK_INT >= 33) {
                 val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
                 val device = audio.getAudioDevicesForAttributes(attributes).firstOrNull()
-                if (device == null) Pair(0f, true)
+                if (device == null) Triple(0f, true, false)
                 else {
                     val isBluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
@@ -778,13 +779,15 @@ class IslandService : Service() {
                     val reportedMaxDb = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, maxIndex, device.type)
                     val minPositiveIndex = (minIndex + 1).coerceAtMost(maxIndex)
                     val reportedMinPositiveDb = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, minPositiveIndex, device.type)
+                    val brokenCurve = hasBrokenOemVolumeCurve(reportedDb, reportedMaxDb)
                     val db = resolveSpectrumVolumeDb(index, minIndex, maxIndex, reportedDb, reportedMaxDb, reportedMinPositiveDb)
-                    Pair(db, !isBluetooth)
+                    Triple(db, !isBluetooth, brokenCurve)
                 }
-            } else Pair(0f, true)
-        }.getOrDefault(Pair(0f, true))
+            } else Triple(0f, true, false)
+        }.getOrDefault(Triple(0f, true, false))
         visualizerVolumeDb = result.first
         visualizerSoftwareVolume = result.second
+        visualizerEstimatedSpeakerCurve = result.third
     }
 
     private fun attachVisualizer(session: Int) {
@@ -839,7 +842,14 @@ class IslandService : Service() {
                                     IslandBus.zeroLevels // discard the unmeasured normalized frame
                                 } else {
                                     consecutiveRmsErrors = 0
-                                    analyzer.visualizer(data, rate / 1000, rms, visualizerVolumeDb, visualizerSoftwareVolume)
+                                    analyzer.visualizer(
+                                        data,
+                                        rate / 1000,
+                                        rms,
+                                        visualizerVolumeDb,
+                                        visualizerSoftwareVolume,
+                                        visualizerEstimatedSpeakerCurve,
+                                    )
                                 }
                                 ensureActive()
                                 if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return@launch

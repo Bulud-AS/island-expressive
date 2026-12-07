@@ -43,7 +43,14 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
     }
 
     /** sampleRate is Hz; rmsMb is unnormalized power in hundredths of a decibel. */
-    fun visualizer(fft: ByteArray, sampleRate: Int, rmsMb: Int? = null, outputVolumeDb: Float = 0f, softwareVolumeApplied: Boolean = true): List<Float> {
+    fun visualizer(
+        fft: ByteArray,
+        sampleRate: Int,
+        rmsMb: Int? = null,
+        outputVolumeDb: Float = 0f,
+        softwareVolumeApplied: Boolean = true,
+        estimatedSpeakerCurve: Boolean = false,
+    ): List<Float> {
         val power = DoubleArray(fft.size / 2)
         for (bin in 1 until power.size) {
             val re = fft[bin * 2].toDouble() / 128.0
@@ -57,14 +64,16 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         // Recover absolute band power from the separately measured, pre-normalization
         // RMS. A fading source therefore stays quiet instead of being boosted to full.
         // Cancel only the device volume curve when AudioFlinger actually applied it.
+        val useEstimatedCurve = softwareVolumeApplied && estimatedSpeakerCurve
         val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-60f, 0f).toDouble() else 0.0
-        val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + 3.0) 0.0 else rawAttenuationDb
+        val guardMarginDb = if (useEstimatedCurve) 3.0 else 1.0
+        val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + guardMarginDb) 0.0 else rawAttenuationDb
         val scale = if (rmsMb == null) 10.0.pow(-attenuationDb / 10.0)
             else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total
-        return bands(sampleRate, fft.size) { bin -> power[bin] * scale }
+        return bands(sampleRate, fft.size, calmerScale = useEstimatedCurve) { bin -> power[bin] * scale }
     }
 
-    private fun bands(rate: Int, n: Int, power: (Int) -> Double): List<Float> {
+    private fun bands(rate: Int, n: Int, calmerScale: Boolean = false, power: (Int) -> Double): List<Float> {
         val requested = range()
         if (requested != currentRange && requested.valid()) { currentRange = requested; edges = requested.edges() }
         return (0..8).map { b ->
@@ -77,13 +86,19 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
             energy = power(first.coerceIn(1, n / 2 - 1))
         }
         // The same fixed dB scale is used for every band and both input paths.
-        // No per-frame/per-band gain, route multiplier, or treble boost. Keep
-        // headroom up to -2 dBFS so mastered tracks dance naturally without pinning.
-        if (energy < 1e-10) 0f else ((10.0 * log10(energy) + 46.0) / 44.0)
-            .coerceIn(0.0, 1.0).pow(1.75).toFloat()
+        // No per-frame/per-band gain, route multiplier, or treble boost. Reserve
+        // 4 dB above -4 dBFS as headroom while keeping music dynamics vivid.
+        // Estimated speaker curves (e.g. OEMs with scaled volume-dB APIs) use a
+        // slightly calmer ceiling/curve so their hotter post-DSP RMS stays balanced.
+        if (energy < 1e-10) 0f
+        else if (calmerScale) ((10.0 * log10(energy) + 46.0) / 44.0).coerceIn(0.0, 1.0).pow(1.75).toFloat()
+        else ((10.0 * log10(energy) + 49.0) / 41.0).coerceIn(0.0, 1.0).pow(1.55).toFloat()
         }
     }
 }
+
+internal fun hasBrokenOemVolumeCurve(reportedDb: Float, reportedMaxDb: Float): Boolean =
+    !(reportedDb.isFinite() && reportedMaxDb.isFinite() && reportedMaxDb >= -1.0f)
 
 internal fun resolveSpectrumVolumeDb(
     index: Int,
@@ -94,7 +109,7 @@ internal fun resolveSpectrumVolumeDb(
     reportedMinPositiveDb: Float,
 ): Float {
     if (index <= minIndex || maxIndex <= minIndex) return Float.NEGATIVE_INFINITY
-    if (reportedDb.isFinite() && reportedMaxDb.isFinite() && reportedMaxDb >= -1.0f) {
+    if (!hasBrokenOemVolumeCurve(reportedDb, reportedMaxDb)) {
         return reportedDb.coerceAtMost(0f)
     }
     // Some OEMs (e.g. MagicOS) map getStreamVolumeDb() against a 10x internal index range,
