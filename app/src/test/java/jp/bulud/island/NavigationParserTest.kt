@@ -228,4 +228,75 @@ class NavigationParserTest {
         assertFalse(NavigationParser.matchesExitLabel("ミュート"))
         assertFalse(NavigationParser.matchesExitLabel("音声案内"))
     }
+
+    @Test
+    fun extractsFlightAirportCodesAndFallbackTokensForGoogleMaps() {
+        val jpFlight = NavigationParser.parse(
+            packageName = "com.google.android.apps.maps",
+            title = "航空便",
+            text = "成田空港 → 新千歳空港",
+            subText = "1時間15分 · 510 km · 14:00発 · 15:35着",
+            category = Notification.CATEGORY_NAVIGATION,
+            progressTracker = NavigationProgressTracker(),
+        )!!
+        assertEquals(NavigationTransportMode.Flight, jpFlight.transportMode)
+        assertEquals("NRT", jpFlight.originCode)
+        assertEquals("CTS", jpFlight.destinationCode)
+        assertEquals("NRT" to "CTS", flightEndpointTokens(jpFlight))
+
+        val enFlight = NavigationParser.parse(
+            packageName = "com.google.android.apps.maps",
+            title = "Flight to SFO",
+            text = "PDX → SFO",
+            subText = "1 hr 29 min · Depart 9:30 · 10:59 ETA",
+            category = Notification.CATEGORY_NAVIGATION,
+            progressTracker = NavigationProgressTracker(),
+        )!!
+        assertEquals(NavigationTransportMode.Flight, enFlight.transportMode)
+        assertEquals("PDX", enFlight.originCode)
+        assertEquals("SFO", enFlight.destinationCode)
+        assertEquals("9:30 発", enFlight.departureTime)
+        assertEquals("10:59 着", enFlight.arrivalTime)
+
+        val timeOnlyFlight = jpFlight.copy(originCode = "", destinationCode = "")
+        assertEquals("14:00" to "15:35", flightEndpointTokens(timeOnlyFlight))
+    }
+
+    @Test
+    fun parsesEnglishShinkansenAndTracksInitialStopsForTrainNodes() {
+        val shinkansen = NavigationParser.parse(
+            packageName = "com.google.android.apps.maps",
+            title = "Nozomi · 1 hr 25 min",
+            text = "Tokyo Station · Depart 10:12",
+            subText = "Arrive 11:37 · 240 km",
+            category = Notification.CATEGORY_NAVIGATION,
+            progressTracker = NavigationProgressTracker(),
+        )!!
+        assertEquals(NavigationTransportMode.Shinkansen, shinkansen.transportMode)
+        assertEquals("10:12 発", shinkansen.departureTime)
+        assertEquals("11:37 着", shinkansen.arrivalTime)
+
+        val tracker = NavigationProgressTracker()
+        val s1 = NavigationParser.parse(
+            packageName = "com.google.android.apps.maps",
+            title = "Yamanote Line · 5 stops",
+            text = "Get off at Shinjuku",
+            subText = "12 min",
+            category = Notification.CATEGORY_NAVIGATION,
+            progressTracker = tracker,
+        )!!
+        val s2 = NavigationParser.parse(
+            packageName = "com.google.android.apps.maps",
+            title = "Yamanote Line · 2 stops",
+            text = "Get off at Shinjuku",
+            subText = "5 min",
+            category = Notification.CATEGORY_NAVIGATION,
+            progressTracker = tracker,
+        )!!
+        assertEquals(NavigationTransportMode.Train, s2.transportMode)
+        assertEquals(5, s1.initialStops)
+        assertEquals(5, s2.initialStops)
+        assertEquals(2, s2.remainingStops)
+        assertEquals(5, trainStationNodeCount(s2.initialStops, s2.remainingStops))
+    }
 }

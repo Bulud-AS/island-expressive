@@ -58,7 +58,7 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         // RMS. A fading source therefore stays quiet instead of being boosted to full.
         // Cancel only the device volume curve when AudioFlinger actually applied it.
         val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-60f, 0f).toDouble() else 0.0
-        val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + 1.0) 0.0 else rawAttenuationDb
+        val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + 3.0) 0.0 else rawAttenuationDb
         val scale = if (rmsMb == null) 10.0.pow(-attenuationDb / 10.0)
             else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total
         return bands(sampleRate, fft.size) { bin -> power[bin] * scale }
@@ -77,10 +77,41 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
             energy = power(first.coerceIn(1, n / 2 - 1))
         }
         // The same fixed dB scale is used for every band and both input paths.
-        // No per-frame/per-band gain, route multiplier, or treble boost. Reserve
-        // 4 dB above -4 dBFS as headroom while keeping music dynamics vivid.
-        if (energy < 1e-10) 0f else ((10.0 * log10(energy) + 49.0) / 41.0)
-            .coerceIn(0.0, 1.0).pow(1.55).toFloat()
+        // No per-frame/per-band gain, route multiplier, or treble boost. Keep
+        // headroom up to -2 dBFS so mastered tracks dance naturally without pinning.
+        if (energy < 1e-10) 0f else ((10.0 * log10(energy) + 46.0) / 44.0)
+            .coerceIn(0.0, 1.0).pow(1.75).toFloat()
         }
     }
+}
+
+internal fun resolveSpectrumVolumeDb(
+    index: Int,
+    minIndex: Int,
+    maxIndex: Int,
+    reportedDb: Float,
+    reportedMaxDb: Float,
+    reportedMinPositiveDb: Float,
+): Float {
+    if (index <= minIndex || maxIndex <= minIndex) return Float.NEGATIVE_INFINITY
+    if (reportedDb.isFinite() && reportedMaxDb.isFinite() && reportedMaxDb >= -1.0f) {
+        return reportedDb.coerceAtMost(0f)
+    }
+    // Some OEMs (e.g. MagicOS) map getStreamVolumeDb() against a 10x internal index range,
+    // reporting e.g. -48 dB even at maxIndex. Fall back to a normalized speaker curve anchored
+    // to the device's own minimum positive attenuation.
+    val floorDb = if (reportedMinPositiveDb.isFinite() && reportedMinPositiveDb in -80f..-20f) {
+        reportedMinPositiveDb
+    } else {
+        -58f
+    }
+    val pct = ((index - minIndex).toFloat() / (maxIndex - minIndex).toFloat()).coerceIn(0f, 1f) * 100f
+    val factor = when {
+        pct <= 12.5f -> 1.0f - (pct / 12.5f) * 0.26f
+        pct <= 25f -> 0.74f - ((pct - 12.5f) / 12.5f) * 0.18f
+        pct <= 50f -> 0.56f - ((pct - 25f) / 25f) * 0.25f
+        pct <= 75f -> 0.31f - ((pct - 50f) / 25f) * 0.18f
+        else -> 0.13f - ((pct - 75f) / 25f) * 0.13f
+    }
+    return (floorDb * factor).coerceAtMost(0f)
 }

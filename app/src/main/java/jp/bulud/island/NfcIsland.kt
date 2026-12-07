@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -229,22 +230,22 @@ class NfcNotice private constructor(
         NfcNotice(label, demo, startedAtMs, NfcIslandHandoffMillis, amountYen)
 
     companion object {
-        internal fun demo(nowMs: Long = SystemClock.elapsedRealtime(), amountYen: Long? = null) =
-            NfcNotice("デモカード", demo = true, nowMs, amountYen = amountYen)
+        internal fun demo(nowMs: Long = SystemClock.elapsedRealtime(), amountYen: Long? = null, context: Context? = null) =
+            NfcNotice("Demo card", demo = true, nowMs, amountYen = amountYen)
 
-        internal fun walletPurchase(amountYen: Long) =
-            NfcNotice("Google ウォレット", demo = false, SystemClock.elapsedRealtime(), amountYen = amountYen)
+        internal fun walletPurchase(amountYen: Long, context: Context? = null) =
+            NfcNotice(context?.let { IslandLanguage.text(it, R.string.nfc_google_wallet) } ?: "Google ウォレット", demo = false, SystemClock.elapsedRealtime(), amountYen = amountYen)
 
-        internal fun fromTag(tag: Tag): NfcNotice {
+        internal fun fromTag(tag: Tag, context: Context? = null): NfcNotice {
             val tech = tag.techList
             val label = when {
                 NfcF::class.java.name in tech -> "NFC-F"
                 IsoDep::class.java.name in tech -> "ISO-DEP"
-                Ndef::class.java.name in tech -> "NDEFタグ"
+                Ndef::class.java.name in tech -> context?.let { IslandLanguage.text(it, R.string.nfc_ndef_tag) } ?: "NDEFタグ"
                 NfcA::class.java.name in tech -> "NFC-A"
                 NfcB::class.java.name in tech -> "NFC-B"
                 NfcV::class.java.name in tech -> "NFC-V"
-                else -> "NFCタグ"
+                else -> context?.let { IslandLanguage.text(it, R.string.nfc_tag) } ?: "NFCタグ"
             }
             return NfcNotice(label, demo = false, SystemClock.elapsedRealtime())
         }
@@ -305,7 +306,11 @@ internal fun NfcIsland(
     val amount = remember(notice.amountYen) {
         notice.amountYen?.let { "¥" + NumberFormat.getIntegerInstance(Locale.JAPAN).format(it) }
     }
-    val amountLabel = if (notice.demo) "デモ" else "ウォレットの通知"
+    val amountLabel = if (notice.demo) "Demo" else stringResource(R.string.nfc_wallet_notification)
+    val readCompleteLabel = stringResource(R.string.nfc_read_complete)
+    val amountAnnouncement = notice.amountYen?.let { stringResource(R.string.nfc_amount_announcement, amountLabel, it) }
+    val readCompleteAnnouncement = stringResource(R.string.nfc_read_complete_announcement, notice.label)
+    val readingAnnouncement = stringResource(R.string.nfc_reading_announcement, notice.label)
     val roundnessRatio = if (options.shape == PaymentBackground.Standard) {
         (options.effectiveCornerRadiusDp / (sideDp.value / 2f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     } else 1f
@@ -329,10 +334,10 @@ internal fun NfcIsland(
         ).semantics {
             liveRegion = LiveRegionMode.Polite
             contentDescription = when {
-                amount != null && resultReadable -> "$amountLabel、${notice.amountYen}円"
+                amount != null && resultReadable -> amountAnnouncement ?: amountLabel
                 amount != null -> amountLabel
-                resultReadable -> "${notice.label}、読み取り完了"
-                else -> "${notice.label}、NFC読み取り"
+                resultReadable -> readCompleteAnnouncement
+                else -> readingAnnouncement
             }
         },
         shape = options.outline(sideDp.value),
@@ -373,7 +378,7 @@ internal fun NfcIsland(
                 NfcCenteredResult(
                     time = time,
                     primary = amount ?: notice.label,
-                    secondary = if (amount != null) amountLabel else "読み取り完了",
+                    secondary = if (amount != null) amountLabel else readCompleteLabel,
                     sideDp = sideDp,
                     maxWidth = safeContentWidth,
                     blur = exitBlur,

@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,7 +56,7 @@ internal fun SpectrumSettingsPanel(prefs: SharedPreferences) {
                         Icon(Symbols.GraphicEq, null, Modifier.size(20.dp), tint = scheme.onSurface)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("周波数レンジ", style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(stringResource(R.string.frequency_range), style = MaterialTheme.typography.titleSmallEmphasized)
                         Text(
                             "${options.range.low.toInt()} – ${options.range.high.toInt()} Hz",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -79,17 +81,17 @@ internal fun SpectrumSettingsPanel(prefs: SharedPreferences) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    "低音 ${options.range.low.toInt()}–${options.range.bassEnd.toInt()}",
+                    stringResource(R.string.bass_range, options.range.low.toInt(), options.range.bassEnd.toInt()),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = scheme.onSurfaceVariant,
                 )
                 Text(
-                    "中音 ${options.range.bassEnd.toInt()}–${options.range.midEnd.toInt()}",
+                    stringResource(R.string.mids_range, options.range.bassEnd.toInt(), options.range.midEnd.toInt()),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = scheme.onSurfaceVariant,
                 )
                 Text(
-                    "高音 ${options.range.midEnd.toInt()}–${options.range.high.toInt()}",
+                    stringResource(R.string.treble_range, options.range.midEnd.toInt(), options.range.high.toInt()),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = scheme.onSurfaceVariant,
                 )
@@ -108,10 +110,10 @@ internal fun SpectrumSettingsPanel(prefs: SharedPreferences) {
         val range = if (numbers.all { it != null }) SpectrumRange(numbers[0]!!, numbers[1]!!, numbers[2]!!, numbers[3]!!) else null
         AlertDialog(
             onDismissRequest = { editRange = false },
-            title = { Text("音域を設定", fontWeight = FontWeight.SemiBold) },
+            title = { Text(stringResource(R.string.set_frequency_range), fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("下限", "低音と中音の境界", "中音と高音の境界", "上限").forEachIndexed { i, label ->
+                    listOf(stringResource(R.string.lower_limit), stringResource(R.string.bass_mids_boundary), stringResource(R.string.mids_treble_boundary), stringResource(R.string.upper_limit)).forEachIndexed { i, label ->
                         OutlinedTextField(
                             values[i],
                             { input -> values = values.toMutableList().also { it[i] = input.filter(Char::isDigit).take(5) } },
@@ -121,7 +123,7 @@ internal fun SpectrumSettingsPanel(prefs: SharedPreferences) {
                             singleLine = true,
                         )
                     }
-                    Text("10〜22,000 Hz・昇順で指定", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    Text(stringResource(R.string.enter_frequencies_ascending), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -138,9 +140,9 @@ internal fun SpectrumSettingsPanel(prefs: SharedPreferences) {
                         }
                         editRange = false
                     },
-                ) { Text("適用") }
+                ) { Text(stringResource(R.string.apply)) }
             },
-            dismissButton = { TextButton(onClick = { editRange = false }) { Text("キャンセル") } },
+            dismissButton = { TextButton(onClick = { editRange = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

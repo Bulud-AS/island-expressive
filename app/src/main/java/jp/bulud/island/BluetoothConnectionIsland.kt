@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -125,12 +126,16 @@ internal fun BluetoothConnectionIsland(
     val details = notice.details
     val left = details?.left
     val right = details?.right
+    val connectedText = stringResource(R.string.bt_connected_announcement, notice.name)
+    val leftText = left?.let { stringResource(R.string.bt_left_percent, it) }
+    val rightText = right?.let { stringResource(R.string.bt_right_percent, it) }
+    val batteryText = notice.batteryPercent?.let { stringResource(R.string.bt_battery_percent, it) }
     val announcement = buildString {
-        append("${notice.name}に接続")
+        append(connectedText)
         if (left != null || right != null) {
-            left?.let { append("、左${it}パーセント") }
-            right?.let { append("、右${it}パーセント") }
-        } else notice.batteryPercent?.let { append("、電池残量${it}パーセント") }
+            leftText?.let { append(it) }
+            rightText?.let { append(it) }
+        } else batteryText?.let { append(it) }
     }
     val exitAt = (notice.expiresAtMs - notice.startedAtMs - 150L).toFloat() - CameraIslandExitMillis
     val baseCornerPercent = (38f / side.value.coerceAtLeast(1f) * 100f).coerceIn(0f, 50f)

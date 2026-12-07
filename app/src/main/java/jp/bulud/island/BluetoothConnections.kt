@@ -47,12 +47,12 @@ data class BluetoothDeviceDetails(
     val right: Int? = null,
 )
 
-enum class BluetoothKind(internal val label: String) {
-    Earbuds("イヤホン"),
-    Headphones("ヘッドフォン"),
-    Speaker("スピーカー"),
-    Audio("Bluetoothオーディオ"),
-    Other("Bluetooth機器"),
+enum class BluetoothKind(internal val label: String, internal val labelRes: Int) {
+    Earbuds("イヤホン", R.string.bt_earbuds),
+    Headphones("ヘッドフォン", R.string.bt_headphones),
+    Speaker("スピーカー", R.string.bt_speaker),
+    Audio("Bluetoothオーディオ", R.string.bt_audio),
+    Other("Bluetooth機器", R.string.bt_device),
 }
 
 internal fun bluetoothKind(name: String, fallback: BluetoothKind): BluetoothKind {
@@ -278,7 +278,7 @@ internal class BluetoothConnections(
                 return
             }
             if (showConnected && lastNotice?.let { it.first == address && it.second.expiresAtMs > now } == true) return
-            present(address, BluetoothNotice(name.ifBlank { kind.label }, batteryLevels[address], kind))
+            present(address, BluetoothNotice(name.ifBlank { IslandLanguage.text(context, kind.labelRes) }, batteryLevels[address], kind))
         } else {
             improveKind(address, kind)
         }
@@ -401,10 +401,10 @@ internal class BluetoothConnections(
                 else -> continue
             }
             val rawName = device.productName.toString().trim()
-            val (key, bonded) = resolveAudioRoute(device, rawName, rawName.ifBlank { routeKind.label })
+            val (key, bonded) = resolveAudioRoute(device, rawName, rawName.ifBlank { IslandLanguage.text(context, routeKind.labelRes) })
             val fallbackKind = if (routeKind == BluetoothKind.Speaker) BluetoothKind.Speaker else deviceClassKind(bonded, audio = true)
             val kind = bluetoothKind(rawName, fallbackKind)
-            val name = rawName.ifBlank { kind.label }
+            val name = rawName.ifBlank { IslandLanguage.text(context, kind.labelRes) }
             audioOutputs[device.id] = key
             val firstAudio = signals.addAudio(key, "output:${device.id}")
             if (reportConnections) {

@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -38,8 +39,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 internal data class SettingsDestination(val tab: IslandTab, val design: DesignCategory = DesignCategory.Overview) {
-    val title get() = if (tab == IslandTab.Design && design != DesignCategory.Overview) design.label
-        else if (tab == IslandTab.Home) "Island Expressive" else tab.label
+    val title get() = if (tab == IslandTab.Design && design != DesignCategory.Overview) design.label else tab.label
     val scrollKey get() = if (tab == IslandTab.Design) design.name else tab.name
 }
 
@@ -50,6 +50,7 @@ private fun SettingsTabIcon(tab: IslandTab) {
             IslandTab.Home -> Symbols.Layers
             IslandTab.Design -> Symbols.GraphicEq
             IslandTab.Connect -> Symbols.Bluetooth
+            IslandTab.Language -> Symbols.Language
             IslandTab.Debug -> Symbols.Info
         }, null,
     )
@@ -68,7 +69,7 @@ internal fun SettingsShell(
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surface)) {
         val wide = maxWidth >= 680.dp
-        val shortLabels = maxWidth < 360.dp || fontScale > 1.25f
+        val compactLayout = maxWidth < 360.dp || fontScale > 1.25f
         Row(Modifier.fillMaxSize()) {
             if (wide) {
                 NavigationRail(containerColor = scheme.surfaceContainer, modifier = Modifier.widthIn(min = 110.dp)) {
@@ -76,7 +77,7 @@ internal fun SettingsShell(
                     for (tab in IslandTab.entries) {
                         NavigationRailItem(
                             selected = destination.tab == tab, onClick = { onSelect(tab) },
-                            icon = { SettingsTabIcon(tab) }, label = { Text(tab.shortLabel) },
+                            icon = { SettingsTabIcon(tab) }, label = { Text(stringResource(tab.shortLabel)) },
                         )
                     }
                 }
@@ -88,7 +89,8 @@ internal fun SettingsShell(
                     TopAppBar(
                         title = {
                             Text(
-                                destination.title, Modifier.semantics { heading() },
+                                if (destination.tab == IslandTab.Home) "Island Expressive" else stringResource(destination.title),
+                                Modifier.semantics { heading() },
                                 style = MaterialTheme.typography.titleLargeEmphasized,
                                 maxLines = if (fontScale > 1.4f) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -97,7 +99,7 @@ internal fun SettingsShell(
                         navigationIcon = {
                             if (onBack != null) {
                                 IconButton(onClick = onBack) {
-                                    Icon(Symbols.ChevronRight, "戻る", Modifier.graphicsLayer { scaleX = -1f })
+                                    Icon(Symbols.ChevronRight, stringResource(R.string.back), Modifier.graphicsLayer { scaleX = -1f })
                                 }
                             }
                         },
@@ -110,7 +112,12 @@ internal fun SettingsShell(
                                 selected = destination.tab == tab, onClick = { onSelect(tab) },
                                 icon = { SettingsTabIcon(tab) },
                                 label = {
-                                    Text(if (shortLabels) tab.shortLabel else tab.label, textAlign = TextAlign.Center, maxLines = 2)
+                                    Text(
+                                        stringResource(tab.shortLabel),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 },
                             )
                         }
@@ -127,7 +134,7 @@ internal fun SettingsShell(
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                             Column(
                                 Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                                    .padding(horizontal = if (shortLabels) 14.dp else 20.dp)
+                                    .padding(horizontal = if (compactLayout) 14.dp else 20.dp)
                                     .padding(top = 10.dp, bottom = 28.dp),
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) { content(page) }
@@ -140,7 +147,7 @@ internal fun SettingsShell(
 }
 
 private enum class ShowcaseStyle(
-    val description: String,
+    val description: Int,
     val width: Int,
     val height: Int,
     val corner: Int,
@@ -148,12 +155,12 @@ private enum class ShowcaseStyle(
     val accent: Color,
     val companion: Color,
 ) {
-    Music("音楽を再生中", 177, 52, 26, Color(0xFFDCD5FF), Color(0xFF6455C0), Color(0xFFEAAE90)),
-    Navigation("右折まで300メートル", 212, 52, 26, Color(0xFFB9E6DB), Color(0xFF27847A), Color(0xFF3D69C9)),
-    Pair("音楽とナビを同時表示", 232, 52, 26, Color(0xFFCADAFB), Color(0xFF4D69BC), Color(0xFFEDAC85)),
-    Timer("タイマー、残り2分46秒", 198, 102, 32, Color(0xFFF6CFD9), Color(0xFFB55D7D), Color(0xFF9364BF)),
-    Charging("充電、18ワット", 169, 52, 25, Color(0xFFF5E2AD), Color(0xFFE3A03F), Color(0xFF4D79AD)),
-    Payment("決済完了", 124, 124, 38, Color(0xFFD8C8F6), Color(0xFF825AC4), Color(0xFF5B8CC0)),
+    Music(R.string.preview_music, 177, 52, 26, Color(0xFFDCD5FF), Color(0xFF6455C0), Color(0xFFEAAE90)),
+    Navigation(R.string.preview_navigation, 212, 52, 26, Color(0xFFB9E6DB), Color(0xFF27847A), Color(0xFF3D69C9)),
+    Pair(R.string.preview_pair, 232, 52, 26, Color(0xFFCADAFB), Color(0xFF4D69BC), Color(0xFFEDAC85)),
+    Timer(R.string.preview_timer, 198, 102, 32, Color(0xFFF6CFD9), Color(0xFFB55D7D), Color(0xFF9364BF)),
+    Charging(R.string.preview_charging, 169, 52, 25, Color(0xFFF5E2AD), Color(0xFFE3A03F), Color(0xFF4D79AD)),
+    Payment(R.string.payment_complete, 124, 124, 38, Color(0xFFD8C8F6), Color(0xFF825AC4), Color(0xFF5B8CC0)),
 }
 
 private val ShowcaseIslandFill = Color(0xFF16151E)
@@ -206,10 +213,11 @@ internal fun SettingsIslandPreview(
         if (animateShowcase) style.companion else scheme.tertiary,
         colors, label = "showcaseSecondary",
     )
+    val previewDescription = stringResource(R.string.preview_description, stringResource(style.description))
     val top = if (animateShowcase) 30.dp else 52.dp
     Surface(
         modifier.fillMaxWidth().height(if (animateShowcase) 190.dp else 158.dp).semantics {
-            contentDescription = "Islandのプレビュー。${style.description}"
+            contentDescription = previewDescription
         },
         shape = RoundedCornerShape(topStart = 29.dp, topEnd = 29.dp, bottomEnd = 29.dp, bottomStart = 12.dp),
         color = surface,
@@ -308,8 +316,9 @@ private fun ShowcaseIslandContents(style: ShowcaseStyle) {
 @Composable
 internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, horizontal: Float, expandedHeight: Float) {
     val scheme = MaterialTheme.colorScheme
+    val previewDescription = stringResource(R.string.geometry_preview)
     Canvas(Modifier.fillMaxWidth().height(115.dp).clip(RoundedCornerShape(26.dp))
-        .background(scheme.surfaceContainer).semantics { contentDescription = "Islandの位置とサイズのプレビュー" }) {
+        .background(scheme.surfaceContainer).semantics { contentDescription = previewDescription }) {
         val scale = size.width / 380f
         val w = width * scale
         val h = height * scale
@@ -410,24 +419,24 @@ internal fun SettingsOnboarding(
         else if (hasTopOverlay && connectionsReady) onClose()
     }
     val label = when (page) {
-        0 -> "はじめる"
-        1 -> "この配色で進む"
+        0 -> stringResource(R.string.get_started)
+        1 -> stringResource(R.string.continue_palette)
         OnboardingConnectionsStep -> when {
-            !hasListener -> "音楽・マップの連携を設定"
-            !hasAudio -> "音声解析（ビジュアライザー）を許可"
-            showBluetooth && !hasBluetooth -> "Bluetoothを許可"
-            showNotifications && !hasNotifications -> "実行状態の通知を許可"
-            !hasUsageAccess -> "使用状況へのアクセスを許可"
-            else -> "次へ"
+            !hasListener -> stringResource(R.string.set_up_music_and_maps)
+            !hasAudio -> stringResource(R.string.allow_audio_analysis)
+            showBluetooth && !hasBluetooth -> stringResource(R.string.allow_bluetooth)
+            showNotifications && !hasNotifications -> stringResource(R.string.allow_status_notification)
+            !hasUsageAccess -> stringResource(R.string.allow_usage_access)
+            else -> stringResource(R.string.next)
         }
-        OnboardingTopOverlayStep -> if (hasTopOverlay) "次へ" else "上部表示をオンにする"
-        OnboardingAdvancedStep -> "この設定で進む"
+        OnboardingTopOverlayStep -> if (hasTopOverlay) stringResource(R.string.next) else stringResource(R.string.enable_top_overlay)
+        OnboardingAdvancedStep -> stringResource(R.string.continue_with_settings)
         else -> when {
-            !connectionsReady -> "必須の連携を設定する"
-            !hasTopOverlay -> "上部表示をオンにする"
-            active -> "ホームへ"
-            hasOverlay -> "Islandをオンにする"
-            else -> "表示の許可を設定"
+            !connectionsReady -> stringResource(R.string.set_up_required_connections)
+            !hasTopOverlay -> stringResource(R.string.enable_top_overlay)
+            active -> stringResource(R.string.go_home)
+            hasOverlay -> stringResource(R.string.turn_on_island)
+            else -> stringResource(R.string.grant_overlay)
         }
     }
     Scaffold(
@@ -494,11 +503,11 @@ internal fun SettingsOnboarding(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (page > 0) {
-                        TextButton(onClick = { page-- }, modifier = Modifier.heightIn(min = 48.dp)) { Text("戻る") }
+                        TextButton(onClick = { page-- }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.back)) }
                     }
                     Spacer(Modifier.weight(1f))
                     if (canSkipOnboarding(page, hasTopOverlay, connectionsReady)) {
-                        TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text("あとで") }
+                        TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.later)) }
                     }
                 }
                 AnimatedContent(
@@ -510,29 +519,29 @@ internal fun SettingsOnboarding(
                         if (step == 0 || step == 1 || step == OnboardingFinalStep) SettingsIslandPreview(animateShowcase = step == 0)
                         val title = when (step) {
                             0 -> "Island Expressive"
-                            1 -> "配色を選ぶ"
-                            OnboardingConnectionsStep -> "機能を連携する"
-                            OnboardingTopOverlayStep -> "Islandの上部表示をオンにする"
-                            OnboardingAdvancedStep -> "追加の連携を設定する"
-                            else -> "Islandを有効にする"
+                            1 -> stringResource(R.string.choose_palette)
+                            OnboardingConnectionsStep -> stringResource(R.string.connect_your_features)
+                            OnboardingTopOverlayStep -> stringResource(R.string.turn_on_top_overlay)
+                            OnboardingAdvancedStep -> stringResource(R.string.set_up_optional_connections)
+                            else -> stringResource(R.string.enable_island)
                         }
                         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLargeEmphasized)
                         when (step) {
                             0 -> Text(
-                                "音楽、ナビ、タイマーを画面の上端で確認できます。",
+                                stringResource(R.string.setup_introduction),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             1 -> SettingsPalettePicker(palette, dark, onPalette)
                             OnboardingConnectionsStep -> {
-                                Text("音楽の波形表示やナビ・Bluetooth連携を正しく動かすため、最初にすべての連携を設定します。",
+                                Text(stringResource(R.string.setup_connections_intro),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 val totalItems = 3 + (if (showBluetooth) 1 else 0) + (if (showNotifications) 1 else 0)
                                 var itemIndex = 0
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     SegmentedActionItem(
-                                        title = if (hasListener) "音楽とマップ" else "音楽とマップを連携",
-                                        subtitle = if (hasListener) "曲名・ナビ・通話・タイマーを表示します" else "Androidの設定で通知へのアクセスを許可します",
-                                        badge = if (hasListener) "許可済み" else "必須",
+                                        title = if (hasListener) stringResource(R.string.music_and_maps) else stringResource(R.string.connect_music_and_maps),
+                                        subtitle = if (hasListener) stringResource(R.string.music_maps_summary) else stringResource(R.string.grant_notifications_in_settings),
+                                        badge = if (hasListener) stringResource(R.string.granted) else stringResource(R.string.required),
                                         positive = hasListener,
                                         onClick = onOpenListener,
                                         index = itemIndex++,
@@ -540,9 +549,9 @@ internal fun SettingsOnboarding(
                                         icon = Symbols.NotificationsNone,
                                     )
                                     SegmentedActionItem(
-                                        title = if (hasAudio) "音声解析（ビジュアライザー）" else "音声解析を許可",
-                                        subtitle = if (hasAudio) "音楽に合わせて波形がリアルタイムに動きます" else "波形表示のために音声権限を許可します（マイク録音は行いません）",
-                                        badge = if (hasAudio) "許可済み" else "必須",
+                                        title = if (hasAudio) stringResource(R.string.audio_visualizer) else stringResource(R.string.allow_audio),
+                                        subtitle = if (hasAudio) stringResource(R.string.realtime_music_waveform) else stringResource(R.string.grant_audio_without_recording),
+                                        badge = if (hasAudio) stringResource(R.string.granted) else stringResource(R.string.required),
                                         positive = hasAudio,
                                         onClick = onRequestAudio,
                                         index = itemIndex++,
@@ -551,9 +560,9 @@ internal fun SettingsOnboarding(
                                     )
                                     if (showBluetooth) {
                                         SegmentedActionItem(
-                                            title = if (hasBluetooth) "Bluetooth" else "Bluetoothを連携",
-                                            subtitle = if (hasBluetooth) "イヤホンなどの接続と残量を表示します" else "「付近のデバイス」を許可します",
-                                            badge = if (hasBluetooth) "許可済み" else "必須",
+                                            title = if (hasBluetooth) "Bluetooth" else stringResource(R.string.connect_bluetooth),
+                                            subtitle = if (hasBluetooth) stringResource(R.string.show_bluetooth_devices) else stringResource(R.string.grant_nearby_devices),
+                                            badge = if (hasBluetooth) stringResource(R.string.granted) else stringResource(R.string.required),
                                             positive = hasBluetooth,
                                             onClick = onRequestBluetooth,
                                             index = itemIndex++,
@@ -563,9 +572,9 @@ internal fun SettingsOnboarding(
                                     }
                                     if (showNotifications) {
                                         SegmentedActionItem(
-                                            title = if (hasNotifications) "実行状態の通知" else "実行状態の通知を許可",
-                                            subtitle = if (hasNotifications) "バックグラウンドでIslandを安定動作させます" else "OSに停止されにくくするため通知を許可します",
-                                            badge = if (hasNotifications) "許可済み" else "必須",
+                                            title = if (hasNotifications) stringResource(R.string.status_notification) else stringResource(R.string.allow_status_notification),
+                                            subtitle = if (hasNotifications) stringResource(R.string.keep_island_stable) else stringResource(R.string.allow_notifications_for_service),
+                                            badge = if (hasNotifications) stringResource(R.string.granted) else stringResource(R.string.required),
                                             positive = hasNotifications,
                                             onClick = onRequestNotifications,
                                             index = itemIndex++,
@@ -574,9 +583,9 @@ internal fun SettingsOnboarding(
                                         )
                                     }
                                     SegmentedActionItem(
-                                        title = "使用状況へのアクセス",
-                                        subtitle = "再生元のアプリを表示中はIslandを隠します",
-                                        badge = if (hasUsageAccess) "許可済み" else "必須",
+                                        title = stringResource(R.string.usage_access),
+                                        subtitle = stringResource(R.string.hide_in_source_app),
+                                        badge = if (hasUsageAccess) stringResource(R.string.granted) else stringResource(R.string.required),
                                         positive = hasUsageAccess,
                                         onClick = onOpenUsageAccess,
                                         index = itemIndex,
@@ -587,17 +596,17 @@ internal fun SettingsOnboarding(
                             }
                             OnboardingTopOverlayStep -> {
                                 Text(
-                                    "ステータスバーやカメラ周りに重ねて自然に表示するため、初期設定で「Islandの上部表示」をオンにする必要があります。",
+                                    stringResource(R.string.setup_top_overlay_intro),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 SegmentedActionItem(
-                                    title = if (hasTopOverlay) "Islandの上部表示" else "Islandの上部表示をオンにする",
+                                    title = if (hasTopOverlay) stringResource(R.string.top_overlay) else stringResource(R.string.turn_on_top_overlay),
                                     subtitle = if (hasTopOverlay) {
-                                        "ステータスバーの上に重ねて表示できます"
+                                        stringResource(R.string.top_overlay_summary)
                                     } else {
-                                        "Androidのユーザー補助で「Island Expressive」を有効にします"
+                                        stringResource(R.string.top_overlay_enable_instruction)
                                     },
-                                    badge = if (hasTopOverlay) "許可済み" else "必須",
+                                    badge = if (hasTopOverlay) stringResource(R.string.granted) else stringResource(R.string.required),
                                     positive = hasTopOverlay,
                                     onClick = {
                                         waitingForTopOverlay = true
@@ -611,8 +620,8 @@ internal fun SettingsOnboarding(
                             OnboardingAdvancedStep -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     SegmentedSwitchItem(
-                                        title = "ナビゲーションを同期",
-                                        description = "次に曲がる方向や距離を表示します",
+                                        title = stringResource(R.string.sync_navigation),
+                                        description = stringResource(R.string.show_next_turn),
                                         checked = setupMapSync,
                                         onCheckedChange = { setupMapSync = it },
                                         index = 0,
@@ -620,8 +629,8 @@ internal fun SettingsOnboarding(
                                         icon = Symbols.Layers,
                                     )
                                     SegmentedSwitchItem(
-                                        title = "購入金額を表示",
-                                        description = "Google ウォレットの購入通知に含まれる金額を表示します",
+                                        title = stringResource(R.string.show_purchase_amount),
+                                        description = stringResource(R.string.show_wallet_amount),
                                         checked = setupWalletAmount,
                                         onCheckedChange = { setupWalletAmount = it },
                                         index = 1,
@@ -630,13 +639,13 @@ internal fun SettingsOnboarding(
                                     )
                                 }
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    SettingsHeading("端末内ADB")
+                                    SettingsHeading(stringResource(R.string.on_device_adb))
                                     LocalAdbPanel(duringOnboarding = true)
                                 }
                             }
                             else -> Text(
-                                if (hasOverlay) "準備ができました。Islandをオンにしてホームへ進みます。"
-                                else "Islandを画面の上端に出すには「他のアプリの上に表示」を許可します。",
+                                if (hasOverlay) stringResource(R.string.setup_ready)
+                                else stringResource(R.string.setup_grant_overlay),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

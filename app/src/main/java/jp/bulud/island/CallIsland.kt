@@ -2,6 +2,8 @@
 
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -22,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -147,12 +150,13 @@ private fun rememberCallTime(call: CallActivity): State<Long> =
 @Composable
 internal fun CallCompactReading(call: CallActivity, style: TextStyle, reduced: Boolean, secondary: Boolean = false) {
     val now by rememberCallTime(call)
+    val context = LocalContext.current
     AnimatedContent(call, contentKey = { it.phase }, transitionSpec = {
         if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
         else (fadeIn(tween(180)) + slideInVertically(tween(210)) { it / 4 }) togetherWith fadeOut(tween(120))
     }, label = "callReading") { value ->
         Text(
-            value.reading(now, secondary),
+            value.localizedReading(context, now, secondary),
             Modifier.widthIn(max = if (secondary) 68.dp else 108.dp),
             color = Color.White,
             style = style,
@@ -249,8 +253,9 @@ private fun CallHeroText(
     }, label = "callHeroReading") { displayed ->
         val time = displayed.duration(now)
         val caller = displayed.caller
-        val value = if (displayed.phase == CallPhase.Ringing) caller.ifBlank { "発信者不明" } else time ?: caller
-        val caption = if (time != null && caller.isNotBlank()) "${displayed.phase.label} · $caller" else displayed.phase.label
+        val phaseLabel = stringResource(displayed.phase.labelRes)
+        val value = if (displayed.phase == CallPhase.Ringing) caller.ifBlank { stringResource(R.string.unknown_caller) } else time ?: caller
+        val caption = if (time != null && caller.isNotBlank()) "$phaseLabel · $caller" else phaseLabel
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -266,7 +271,7 @@ private fun CallHeroText(
                     overflow = TextOverflow.Ellipsis,
                 ) else Spacer(Modifier.weight(1f))
             }
-            val displayText = value.ifBlank { displayed.phase.label }
+            val displayText = value.ifBlank { phaseLabel }
             val anchorModifier = if (displayed.phase == call.phase) anchors?.trailingModifier ?: Modifier else Modifier
             val isTimer = time != null
             val baseStyle = IslandTypography.headlineSmallEmphasized.copy(
@@ -315,11 +320,13 @@ private fun AdaptiveCallTitle(
 @Composable
 private fun CallSpeakerButton(enabled: Boolean?, shapes: ButtonShapes, onClick: () -> Unit) {
     val active = enabled == true
+    val speakerLabel = stringResource(R.string.speaker)
+    val speakerState = stringResource(if (active) R.string.on else R.string.off)
     Button(
         onClick = onClick,
         modifier = Modifier.size(width = 54.dp, height = CallButtonMinHeight.dp).semantics {
-            contentDescription = "スピーカー"
-            if (enabled != null) stateDescription = if (enabled) "オン" else "オフ"
+            contentDescription = speakerLabel
+            if (enabled != null) stateDescription = speakerState
         },
         shapes = shapes,
         colors = ButtonDefaults.buttonColors(
@@ -335,11 +342,11 @@ private fun CallSpeakerButton(enabled: Boolean?, shapes: ButtonShapes, onClick: 
 @Composable
 private fun CallButton(action: CallControl, modifier: Modifier, shapes: ButtonShapes, onClick: () -> Unit) {
     val label = when (action) {
-        CallControl.Answer -> "応答"
-        CallControl.Decline -> "拒否"
-        CallControl.HangUp -> "終了"
-        CallControl.Open -> "通話画面"
-        CallControl.Speaker -> "スピーカー"
+        CallControl.Answer -> stringResource(R.string.answer_call)
+        CallControl.Decline -> stringResource(R.string.decline_call)
+        CallControl.HangUp -> stringResource(R.string.end)
+        CallControl.Open -> stringResource(R.string.open_call_screen)
+        CallControl.Speaker -> stringResource(R.string.speaker)
     }
     val color = when (action) {
         CallControl.Answer -> CallAccent

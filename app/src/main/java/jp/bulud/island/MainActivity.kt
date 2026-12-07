@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -56,16 +57,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.text.Normalizer
 
-internal enum class IslandTab(val label: String, val shortLabel: String = label) {
-    Home("ホーム"),
-    Design("カスタマイズ", "デザイン"),
-    Connect("連携"),
-    Debug("デバッグ"),
+internal enum class IslandTab(val label: Int, val shortLabel: Int = label) {
+    Home(R.string.home),
+    Design(R.string.customize, R.string.design),
+    Connect(R.string.connections, R.string.connect_navigation),
+    Language(R.string.language_settings, R.string.language),
+    Debug(R.string.debug),
 }
 
-internal enum class DesignCategory(val label: String) {
-    Overview("カスタマイズ"), Appearance("配色"), Geometry("位置とサイズ"), Motion("表示と動き"),
-    Music("音楽"), Clock("タイマー・ストップウォッチ"), Payment("決済"),
+internal enum class DesignCategory(val label: Int) {
+    Overview(R.string.customize), General(R.string.general), Appearance(R.string.palette),
+    Geometry(R.string.position_and_size), Motion(R.string.display_and_motion),
+    Music(R.string.music), Clock(R.string.timer_stopwatch), Payment(R.string.payment),
 }
 
 private const val NfcDemoAmountPreference = "nfc_demo_amount_yen"
@@ -73,6 +76,10 @@ private const val DefaultNfcDemoAmount = 1_280L
 private const val MaxNfcDemoAmount = 999_999_999L
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(IslandLanguage.localizedContext(newBase))
+    }
+
     private var pendingAudio: (() -> Unit)? = null
     private var pendingOverlay = false
     private var pendingPreview: IslandPreview? = null
@@ -86,7 +93,7 @@ class MainActivity : ComponentActivity() {
         if (allowed) {
             IslandService.current?.onAudioPermissionGranted()
             pendingAudio?.invoke()
-        } else IslandBus.update { it.copy(message = "音声解析には音声の権限が必要です。マイクの録音は行いません。") }
+        } else IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.audio_permission_needed)) }
         pendingAudio = null
     }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionsVersion++ }
@@ -103,7 +110,7 @@ class MainActivity : ComponentActivity() {
     private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             startForegroundService(Intent(this, IslandService::class.java).setAction(IslandService.CAPTURE).putExtra("code", result.resultCode).putExtra("projection", result.data))
-        } else IslandBus.update { it.copy(message = "音声解析は開始されていません。必要なときに再度許可できます。") }
+        } else IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.capture_not_started)) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -229,7 +236,14 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         val details = if (kind == BluetoothKind.Earbuds) BluetoothDeviceDetails(earbuds = true, left = 82, right = 76) else null
-        IslandBus.update { it.withBluetoothNotice(BluetoothNotice(kind.label, charge, kind, details = details)) }
+        val demoName = when (kind) {
+            BluetoothKind.Earbuds -> "Earbuds"
+            BluetoothKind.Headphones -> "Headphones"
+            BluetoothKind.Speaker -> "Speaker"
+            BluetoothKind.Audio -> "Bluetooth audio"
+            BluetoothKind.Other -> "Bluetooth device"
+        }
+        IslandBus.update { it.withBluetoothNotice(BluetoothNotice(demoName, charge, kind, details = details)) }
     }
 
     private fun toggleNfcScan() {
@@ -239,7 +253,7 @@ class MainActivity : ComponentActivity() {
         }
         val adapter = nfcAdapter ?: return
         if (!adapter.isEnabled) {
-            IslandBus.update { it.copy(message = "端末の設定でNFCをオンにしてください。") }
+            IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.enable_nfc_in_settings)) }
             return
         }
         if (!Settings.canDrawOverlays(this)) {
@@ -254,7 +268,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     if (nfcReading && nfcScanGeneration == scan) {
                         stopNfcScan()
-                        showNfcNotice(NfcNotice.fromTag(tag))
+                        showNfcNotice(NfcNotice.fromTag(tag, this))
                     }
                 }
             }, flags, null)
@@ -265,9 +279,9 @@ class MainActivity : ComponentActivity() {
                 stopNfcScan()
             }
         } catch (_: IllegalStateException) {
-            IslandBus.update { it.copy(message = "NFCの読み取りを開始できませんでした。") }
+            IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.nfc_scan_failed)) }
         } catch (_: UnsupportedOperationException) {
-            IslandBus.update { it.copy(message = "この端末ではNFCタグを読み取れません。") }
+            IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.nfc_scan_unavailable)) }
         }
     }
 
@@ -484,7 +498,23 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            IslandTab.Design -> DesignTab(
+                            IslandTab.Design -> if (page.design == DesignCategory.General) {
+                                var hideOnLockScreen by remember {
+                                    mutableStateOf(prefs.getBoolean(HideOnLockScreenPreference, false))
+                                }
+                                SegmentedSwitchItem(
+                                    title = stringResource(R.string.hide_on_lock_screen),
+                                    description = stringResource(R.string.hide_on_lock_screen_description),
+                                    checked = hideOnLockScreen,
+                                    onCheckedChange = {
+                                        hideOnLockScreen = it
+                                        prefs.edit().putBoolean(HideOnLockScreenPreference, it).apply()
+                                        IslandService.current?.onLockScreenPreferenceChanged()
+                                    },
+                                    index = 0,
+                                    count = 1,
+                                )
+                            } else DesignTab(
                                 state = state,
                                 category = page.design,
                                 onCategoryChange = { designCategory = it },
@@ -519,7 +549,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onPaymentPreview = {
                                     val amount = prefs.getLong(NfcDemoAmountPreference, DefaultNfcDemoAmount)
-                                    showNfcNotice(NfcNotice.demo(amountYen = amount))
+                                    showNfcNotice(NfcNotice.demo(amountYen = amount, context = this@MainActivity))
                                 },
                                 onReducedChange = { reduced = it; prefs.edit().putBoolean("reduce", it).apply() },
                                 onAuroraChange = {
@@ -579,6 +609,11 @@ class MainActivity : ComponentActivity() {
                                 onExitLocal = { IslandService.send(this@MainActivity, IslandService.EXTERNAL) },
                             )
 
+                            IslandTab.Language -> LanguageSettings(
+                                language = IslandLanguage.current(this@MainActivity),
+                                onLanguageSelected = { IslandLanguage.select(this@MainActivity, it) },
+                            )
+
                             IslandTab.Debug -> DebugTab(
                                 preview = state.preview,
                                 spectrum = spectrum,
@@ -587,7 +622,7 @@ class MainActivity : ComponentActivity() {
                                 nfcDemoAmount = prefs.getLong(NfcDemoAmountPreference, DefaultNfcDemoAmount),
                                 onNfcDemo = { amount ->
                                     prefs.edit().putLong(NfcDemoAmountPreference, amount).apply()
-                                    showNfcNotice(NfcNotice.demo(amountYen = amount))
+                                    showNfcNotice(NfcNotice.demo(amountYen = amount, context = this@MainActivity))
                                 },
                                 onDemo = { withAudio {
                                     showPreview(null)
@@ -627,15 +662,15 @@ private fun HomeTab(
     val active = state.overlay
     val cue = HomeIslandCue.from(display, visible)
     val title = when {
-        visible -> "表示中"
-        active -> "待機中"
-        !hasOverlay -> "表示の許可が必要"
-        else -> "停止中"
+        visible -> stringResource(R.string.visible)
+        active -> stringResource(R.string.idle)
+        !hasOverlay -> stringResource(R.string.overlay_permission_needed)
+        else -> stringResource(R.string.stopped)
     }
     val detail = when {
         visible -> ""
-        active -> "対応する機能が動くとIslandを表示します"
-        !hasOverlay -> "他のアプリの上に表示する権限が必要です"
+        active -> stringResource(R.string.show_for_supported_activity)
+        !hasOverlay -> stringResource(R.string.overlay_permission_description)
         else -> ""
     }
     val radius by animateDpAsState(if (active) 32.dp else 22.dp, spatialSpec, label = "homeCardShape")
@@ -648,8 +683,9 @@ private fun HomeTab(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val cueLabel = if (cue != HomeIslandCue.Idle) stringResource(cue.labelRes) else ""
                     Text(title, Modifier.semantics {
-                        if (cue != HomeIslandCue.Idle) stateDescription = cue.label
+                        if (cue != HomeIslandCue.Idle) stateDescription = cueLabel
                     }, style = MaterialTheme.typography.headlineMediumEmphasized)
                     if (detail.isNotBlank()) Text(detail, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -658,41 +694,41 @@ private fun HomeTab(
             HorizontalDivider(color = scheme.outlineVariant)
             if (!hasOverlay && !active) {
                 Button(onClick = { onToggleOverlay(true) }, shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("表示の許可を設定") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.grant_overlay)) }
             } else {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(active, role = Role.Switch, onValueChange = onToggleOverlay),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Islandを表示", Modifier.weight(1f), style = MaterialTheme.typography.titleSmallEmphasized)
+                    Text(stringResource(R.string.show_island), Modifier.weight(1f), style = MaterialTheme.typography.titleSmallEmphasized)
                     Switch(active, onCheckedChange = null)
                 }
             }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        SegmentedActionItem("カスタマイズ", "配色、位置、動き", null, false, onOpenDesign, 0, 3, Symbols.GraphicEq)
-        SegmentedActionItem("機能を連携", "Bluetooth、マップ、音楽、NFC", null, false, onOpenConnect, 1, 3, Symbols.Bluetooth)
-        SegmentedActionItem("Islandを試す", "機能ごとの表示デモ", null, false, onOpenDebug, 2, 3, Symbols.PlayArrow)
+        SegmentedActionItem(stringResource(R.string.customize), stringResource(R.string.customize_description), null, false, onOpenDesign, 0, 3, Symbols.GraphicEq)
+        SegmentedActionItem(stringResource(R.string.connect_features), stringResource(R.string.connect_features_description), null, false, onOpenConnect, 1, 3, Symbols.Bluetooth)
+        SegmentedActionItem(stringResource(R.string.try_island), stringResource(R.string.try_island_description), null, false, onOpenDebug, 2, 3, Symbols.PlayArrow)
     }
     if (!(state.playing || state.local || state.sourcePackage.isNotBlank())) {
         OutlinedButton(onClick = onOpenFiles, modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Symbols.LibraryMusic, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("音楽ファイルを選ぶ")
+            Text(stringResource(R.string.choose_music_file))
         }
-        TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text("初期設定ガイド") }
+        TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.setup_guide)) }
         return
     }
 
     // 2. Expressive Now Playing Bento Card
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
-            title = "メディア",
+            title = stringResource(R.string.media),
             trailing = {
                 Surface(shape = CircleShape, color = scheme.surfaceContainerHigh) {
                     Text(
-                        if (state.playing) "再生中" else "停止中",
+                        if (state.playing) stringResource(R.string.playing) else stringResource(R.string.stopped),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
@@ -771,13 +807,13 @@ private fun HomeTab(
                         shapes = IconButtonDefaults.shapes(),
                         enabled = controlsEnabled && state.canSeek,
                         modifier = Modifier.size(48.dp),
-                    ) { Icon(Symbols.Replay10, "10秒戻す") }
+                    ) { Icon(Symbols.Replay10, stringResource(R.string.back_ten)) }
                     FilledTonalIconButton(
                         onClick = { IslandService.send(context, IslandService.PREVIOUS) },
                         shapes = IconButtonDefaults.shapes(),
                         enabled = controlsEnabled && state.canSkipPrevious,
                         modifier = Modifier.size(48.dp),
-                    ) { Icon(Symbols.SkipPrevious, "前の曲") }
+                    ) { Icon(Symbols.SkipPrevious, stringResource(R.string.previous_track)) }
                     FilledIconButton(
                         onClick = { IslandService.send(context, IslandService.TOGGLE) },
                         shapes = IconButtonDefaults.shapes(
@@ -789,7 +825,7 @@ private fun HomeTab(
                     ) {
                         Icon(
                             if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow,
-                            if (state.playing) "一時停止" else "再生",
+                            if (state.playing) stringResource(R.string.pause) else stringResource(R.string.play),
                             Modifier.size(30.dp),
                         )
                     }
@@ -798,13 +834,13 @@ private fun HomeTab(
                         shapes = IconButtonDefaults.shapes(),
                         enabled = controlsEnabled && state.canSkipNext,
                         modifier = Modifier.size(48.dp),
-                    ) { Icon(Symbols.SkipNext, "次の曲") }
+                    ) { Icon(Symbols.SkipNext, stringResource(R.string.next_track)) }
                     IconButton(
                         onClick = { IslandService.send(context, IslandService.FORWARD_TEN) },
                         shapes = IconButtonDefaults.shapes(),
                         enabled = controlsEnabled && state.canSeek,
                         modifier = Modifier.size(48.dp),
-                    ) { Icon(Symbols.Forward10, "10秒進める") }
+                    ) { Icon(Symbols.Forward10, stringResource(R.string.forward_ten)) }
                 }
 
                 FilledTonalButton(
@@ -814,12 +850,12 @@ private fun HomeTab(
                 ) {
                     Icon(Symbols.LibraryMusic, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("音楽ファイルを選ぶ")
+                    Text(stringResource(R.string.choose_music_file))
                 }
             }
         }
     }
-    TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text("初期設定ガイド") }
+    TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.setup_guide)) }
 }
 
 @Composable
@@ -858,37 +894,42 @@ private fun DesignTab(
     onOpenAccessibility: () -> Unit,
 ) {
     when (category) {
+        DesignCategory.General -> return
         DesignCategory.Overview -> {
             SettingsIslandPreview()
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedActionItem("配色", palette.label, null, false, { onCategoryChange(DesignCategory.Appearance) }, 0, 3, Symbols.Album)
-                SegmentedActionItem("位置とサイズ", "パンチホールと表示の寸法", null, false, { onCategoryChange(DesignCategory.Geometry) }, 1, 3, Symbols.Smartphone)
-                SegmentedActionItem("表示と動き", "モーションとステータスバー", null, false, { onCategoryChange(DesignCategory.Motion) }, 2, 3, Symbols.Layers)
+                SegmentedActionItem(
+                    stringResource(R.string.general), stringResource(R.string.general_description), null, false,
+                    { onCategoryChange(DesignCategory.General) }, 0, 4, Symbols.Smartphone,
+                )
+                SegmentedActionItem(stringResource(R.string.palette), stringResource(palette.label), null, false, { onCategoryChange(DesignCategory.Appearance) }, 1, 4, Symbols.Album)
+                SegmentedActionItem(stringResource(R.string.position_and_size), stringResource(R.string.geometry_description), null, false, { onCategoryChange(DesignCategory.Geometry) }, 2, 4, Symbols.Smartphone)
+                SegmentedActionItem(stringResource(R.string.display_and_motion), stringResource(R.string.motion_description), null, false, { onCategoryChange(DesignCategory.Motion) }, 3, 4, Symbols.Layers)
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SettingsHeading("機能別", Modifier.padding(bottom = 7.dp))
-                SegmentedActionItem("音楽", "アルバムアートとスペクトラム", null, false, { onCategoryChange(DesignCategory.Music) }, 0, 3, Symbols.MusicNote)
-                SegmentedActionItem("タイマー・ストップウォッチ", "展開時の高さ", null, false, { onCategoryChange(DesignCategory.Clock) }, 1, 3, Symbols.Bolt)
-                SegmentedActionItem("決済", "背景の形とサイズ", null, false, { onCategoryChange(DesignCategory.Payment) }, 2, 3, Symbols.CheckCircle)
+                SettingsHeading(stringResource(R.string.by_feature), Modifier.padding(bottom = 7.dp))
+                SegmentedActionItem(stringResource(R.string.music), stringResource(R.string.music_description), null, false, { onCategoryChange(DesignCategory.Music) }, 0, 3, Symbols.MusicNote)
+                SegmentedActionItem(stringResource(R.string.timer_stopwatch), stringResource(R.string.expanded_height), null, false, { onCategoryChange(DesignCategory.Clock) }, 1, 3, Symbols.Bolt)
+                SegmentedActionItem(stringResource(R.string.payment), stringResource(R.string.payment_background_description), null, false, { onCategoryChange(DesignCategory.Payment) }, 2, 3, Symbols.CheckCircle)
             }
             return
         }
         DesignCategory.Appearance -> {
             SettingsIslandPreview()
-            SettingsHeading("カラーテーマ")
+            SettingsHeading(stringResource(R.string.color_theme))
             SettingsPalettePicker(palette, dark, onPaletteChange)
-            SettingsHeading("設定アプリの明るさ")
+            SettingsHeading(stringResource(R.string.settings_appearance))
             SettingsBrightnessPicker(theme, onThemeChange)
             return
         }
         DesignCategory.Music -> {
             AlbumFrameSettingsPanel(state = state, prefs = prefs, reduced = LocalReducedMotion.current)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("スペクトラム")
+                SectionHeader(stringResource(R.string.spectrum))
                 SpectrumSettingsPanel(prefs)
             }
             ExpressiveToggleTile(
-                title = "オーロラ背景",
+                title = stringResource(R.string.aurora_background),
                 checked = aurora,
                 onCheckedChange = onAuroraChange,
                 icon = Symbols.GraphicEq,
@@ -900,15 +941,15 @@ private fun DesignTab(
         DesignCategory.Clock -> {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
-                    title = "タイマーとストップウォッチ",
+                    title = stringResource(R.string.timer_and_stopwatch),
                     trailing = {
                         TextButton(onClick = { onClockExpandedHeightChange(DefaultClockExpandedHeightDp) }) {
-                            Text("初期値に戻す")
+                            Text(stringResource(R.string.reset_defaults))
                         }
                     },
                 )
                 SegmentedSliderItem(
-                    "展開時の高さ", clockExpandedHeight, ClockExpandedHeightRange, onClockExpandedHeightChange, 0, 1,
+                    stringResource(R.string.expanded_height), clockExpandedHeight, ClockExpandedHeightRange, onClockExpandedHeightChange, 0, 1,
                 )
             }
             return
@@ -928,30 +969,30 @@ private fun DesignTab(
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeader(
-                title = "サイズと位置",
+                title = stringResource(R.string.size_and_position),
                 trailing = {
                     TextButton(
                         onClick = onResetGeometry,
                         shapes = ButtonDefaults.shapes(),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     ) {
-                        Text("初期値に戻す", style = MaterialTheme.typography.labelMediumEmphasized)
+                        Text(stringResource(R.string.reset_defaults), style = MaterialTheme.typography.labelMediumEmphasized)
                     }
                 },
             )
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedSliderItem("上端からの距離", top, 0f..100f, onTopChange, 0, 5)
-                SegmentedSliderItem("待機時の幅", width, 64f..260f, onWidthChange, 1, 5)
-                SegmentedSliderItem("Islandの高さ", height, 16f..80f, onHeightChange, 2, 5)
-                SegmentedSliderItem("展開時の高さ", expandedHeight, 208f..340f, onExpandedHeightChange, 3, 5)
-                SegmentedSliderItem("左右の位置（パンチホールなし）", horizontal, -60f..60f, onHorizontalChange, 4, 5)
+                SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 5)
+                SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 5)
+                SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 5)
+                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 208f..340f, onExpandedHeightChange, 3, 5)
+                SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 5)
             }
         }
         return
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SettingsHeading("Islandの動き")
+        SettingsHeading(stringResource(R.string.island_motion))
         val context = LocalContext.current
         fun topOverlayEnabled() = AccessibilityControl.isEnabled(context) ||
             AccessibilityControl.isSuspendedForPayPay(context)
@@ -977,8 +1018,8 @@ private fun DesignTab(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SegmentedSwitchItem(
-                    title = "アニメーションのブラー",
-                    description = "切り替えや展開中に文字やアイコンを軽くぼかす",
+                    title = stringResource(R.string.animation_blur),
+                    description = stringResource(R.string.animation_blur_description),
                     checked = animationBlur,
                     onCheckedChange = onAnimationBlurChange,
                     index = 0,
@@ -986,7 +1027,7 @@ private fun DesignTab(
                 )
             }
             ExpressiveToggleTile(
-                title = "動きを控えめに",
+                title = stringResource(R.string.reduce_motion),
                 checked = reduced,
                 onCheckedChange = onReducedChange,
                 icon = Symbols.Bolt,
@@ -995,7 +1036,7 @@ private fun DesignTab(
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExpressiveToggleTile(
-                    title = "Islandの上部表示",
+                    title = stringResource(R.string.top_overlay),
                     checked = a11yChecked,
                     onCheckedChange = { enable ->
                         if (!AccessibilityControl.setEnabled(context, enable)) {
@@ -1011,7 +1052,7 @@ private fun DesignTab(
                     activeShape = MaterialShapes.Cookie9Sided.toShape(),
                 )
                 ExpressiveToggleTile(
-                    title = "ステータスバー整理",
+                    title = stringResource(R.string.status_bar_controls),
                     checked = hideIcons,
                     onCheckedChange = onHideIconsChange,
                     icon = Symbols.Smartphone,
@@ -1050,8 +1091,8 @@ private fun ConnectTab(
 ) {
     if (!hasOverlay) {
         SegmentedActionItem(
-            "Islandの表示を許可", "他のアプリの画面上にIslandを表示します",
-            "未許可", false, onEnableOverlay, 0, 1, Symbols.Layers,
+            stringResource(R.string.allow_island_overlay), stringResource(R.string.allow_island_overlay_description),
+            stringResource(R.string.not_granted), false, onEnableOverlay, 0, 1, Symbols.Layers,
         )
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1061,80 +1102,80 @@ private fun ConnectTab(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsHeading("マップ")
+        SettingsHeading(stringResource(R.string.maps))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             SegmentedSwitchItem(
-                "ナビゲーションを同期", "次に曲がる方向や距離をIslandに表示します",
+                stringResource(R.string.sync_navigation), stringResource(R.string.sync_navigation_description),
                 mapSync, onMapSyncChange, 0, if (hasListener) 1 else 2, Symbols.Layers,
             )
             if (!hasListener) {
                 SegmentedActionItem(
-                    "通知へのアクセス", "ナビアプリの案内を読み取ります",
-                    "未許可", false, onOpenListener, 1, 2, Symbols.NotificationsNone,
+                    stringResource(R.string.notification_access), stringResource(R.string.read_navigation_notifications),
+                    stringResource(R.string.not_granted), false, onOpenListener, 1, 2, Symbols.NotificationsNone,
                 )
             }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsHeading("音楽")
+        SettingsHeading(stringResource(R.string.music))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val count = if (state.local) 3 else 2
             SegmentedActionItem(
-                "音楽アプリと連携", "曲名と再生状態を表示します",
-                if (hasListener) "許可済み" else "未許可", hasListener, onOpenListener, 0, count, Symbols.MusicNote,
+                stringResource(R.string.connect_music_app), stringResource(R.string.show_track_and_playback),
+                if (hasListener) stringResource(R.string.granted) else stringResource(R.string.not_granted), hasListener, onOpenListener, 0, count, Symbols.MusicNote,
             )
             SegmentedActionItem(
-                "音声解析（ビジュアライザー）", "音楽に合わせて波形を表示します（マイク録音は行いません）",
-                if (hasAudio) "許可済み" else "未許可", hasAudio, onRequestAudio, 1, count, Symbols.GraphicEq,
+                stringResource(R.string.audio_visualizer), stringResource(R.string.waveform_without_recording),
+                if (hasAudio) stringResource(R.string.granted) else stringResource(R.string.not_granted), hasAudio, onRequestAudio, 1, count, Symbols.GraphicEq,
             )
-            if (state.local) SegmentedActionItem("ファイル再生を終了", "", null, false,
+            if (state.local) SegmentedActionItem(stringResource(R.string.stop_file_playback), "", null, false,
                 onExitLocal, 2, count, Symbols.LibraryMusic)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsHeading("NFCと決済")
+        SettingsHeading(stringResource(R.string.nfc_and_payment))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             if (hasNfc) SegmentedActionItem(
-                if (nfcReading) "読み取りをやめる" else "NFCタグを読む",
-                if (nfcReading) "タグを端末に近づけてください" else "",
+                if (nfcReading) stringResource(R.string.stop_reading_nfc) else stringResource(R.string.read_nfc_tag),
+                if (nfcReading) stringResource(R.string.hold_tag_near_device) else "",
                 null, nfcReading, onNfcRead, 0, 2, Symbols.Smartphone,
             )
             SegmentedSwitchItem(
-                "購入金額を表示", "Google ウォレットの購入通知に含まれる円の金額を表示します",
+                stringResource(R.string.show_purchase_amount), stringResource(R.string.show_wallet_yen),
                 walletAmount, onWalletAmountChange, if (hasNfc) 1 else 0, if (hasNfc) 2 else 1, Symbols.NotificationsNone,
             )
         }
     }
     var advanced by rememberSaveable { mutableStateOf(false) }
     SegmentedActionItem(
-        "高度な設定", "音声解析、端末内ADB、その他の権限",
-        if (advanced) "表示中" else null, advanced, { advanced = !advanced }, 0, 1, Symbols.ExpandMore,
+        stringResource(R.string.advanced_settings), stringResource(R.string.advanced_settings_description),
+        if (advanced) stringResource(R.string.visible) else null, advanced, { advanced = !advanced }, 0, 1, Symbols.ExpandMore,
     )
     if (advanced) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsHeading("音声解析")
+            SettingsHeading(stringResource(R.string.audio_analysis))
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 SegmentedActionItem(
-                    "音声解析の権限", "", if (hasAudio) "許可済み" else "未許可",
+                    stringResource(R.string.audio_analysis_permission), "", if (hasAudio) stringResource(R.string.granted) else stringResource(R.string.not_granted),
                     hasAudio, onRequestAudio, 0, 2, Symbols.GraphicEq,
                 )
                 SegmentedActionItem(
-                    if (state.capture) "共有による解析を終了" else "共有による解析を使用", "", null,
+                    if (state.capture) stringResource(R.string.stop_shared_audio) else stringResource(R.string.use_shared_audio), "", null,
                     state.capture, onToggleCapture, 1, 2, Symbols.Layers,
                 )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsHeading("その他の権限")
+            SettingsHeading(stringResource(R.string.other_permissions))
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedActionItem("使用状況へのアクセス", "", if (hasUsageAccess) "許可済み" else "未許可",
+                SegmentedActionItem(stringResource(R.string.usage_access), "", if (hasUsageAccess) stringResource(R.string.granted) else stringResource(R.string.not_granted),
                     hasUsageAccess, onOpenUsageAccess, 0, 2, Symbols.Smartphone)
-                SegmentedActionItem("実行状態の通知", "", if (hasNotifications) "許可済み" else "未許可",
+                SegmentedActionItem(stringResource(R.string.status_notification), "", if (hasNotifications) stringResource(R.string.granted) else stringResource(R.string.not_granted),
                     hasNotifications, onRequestNotifications, 1, 2, Symbols.NotificationsNone)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsHeading("端末内ADB")
+            SettingsHeading(stringResource(R.string.on_device_adb))
             LocalAdbPanel()
         }
     }
@@ -1143,9 +1184,9 @@ private fun ConnectTab(
 @Composable
 private fun BluetoothPermissionItem(granted: Boolean, onClick: () -> Unit) {
     SegmentedActionItem(
-        title = if (granted) "付近のデバイス" else "Bluetooth接続の検知を許可",
-        subtitle = if (granted) "アプリの権限設定を開く" else "イヤホンなどの接続と、対応機器の電池残量を表示します",
-        badge = if (granted) "許可済み" else null,
+        title = if (granted) stringResource(R.string.nearby_devices) else stringResource(R.string.allow_bluetooth_detection),
+        subtitle = if (granted) stringResource(R.string.open_app_permissions) else stringResource(R.string.bluetooth_connection_and_battery),
+        badge = if (granted) stringResource(R.string.granted) else null,
         positive = granted,
         icon = Symbols.Bluetooth,
         onClick = onClick,
@@ -1154,8 +1195,8 @@ private fun BluetoothPermissionItem(granted: Boolean, onClick: () -> Unit) {
     )
 }
 
-private enum class DebugCategory(val label: String) {
-    Display("表示"), Connections("接続・決済"), Audio("音声"),
+private enum class DebugCategory(val label: Int) {
+    Display(R.string.display), Connections(R.string.connections_and_payments), Audio(R.string.audio),
 }
 
 @Composable
@@ -1181,7 +1222,7 @@ private fun DebugTab(
                     shape = SegmentedButtonDefaults.itemShape(index, DebugCategory.entries.size),
                     contentPadding = PaddingValues(horizontal = 5.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(entry.label) }
+                ) { Text(stringResource(entry.label)) }
             }
         }
     } else {
@@ -1189,7 +1230,7 @@ private fun DebugTab(
             DebugCategory.entries.forEach { entry ->
                 FilterChip(
                     selected = category == entry, onClick = { category = entry },
-                    label = { Text(entry.label) }, modifier = Modifier.heightIn(min = 48.dp),
+                    label = { Text(stringResource(entry.label)) }, modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
         }
@@ -1197,11 +1238,11 @@ private fun DebugTab(
 
     if (preview != null) {
         val enabled = buildList {
-            if (preview.music != null) add("音楽")
-            if (preview.navigation != null) add("マップ")
-            if (preview.charging != null) add("充電")
-            addAll(preview.clocks.map { it.kind.label })
-            if (preview.call != null) add("通話")
+            if (preview.music != null) add(stringResource(R.string.music))
+            if (preview.navigation != null) add(stringResource(R.string.maps))
+            if (preview.charging != null) add(stringResource(R.string.charging))
+            addAll(preview.clocks.map { stringResource(it.kind.labelRes) })
+            if (preview.call != null) add(stringResource(R.string.call))
         }
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = scheme.primaryContainer,
             contentColor = scheme.onPrimaryContainer) {
@@ -1210,10 +1251,10 @@ private fun DebugTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("プレビュー中", style = MaterialTheme.typography.titleSmallEmphasized)
-                    Text(enabled.joinToString("・"), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.previewing), style = MaterialTheme.typography.titleSmallEmphasized)
+                    Text(enabled.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { onPreview(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("終了") }
+                TextButton(onClick = { onPreview(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.end)) }
             }
         }
     }
@@ -1226,19 +1267,19 @@ private fun DebugTab(
                 DebugCategory.Display -> IslandPreviewControls(preview, onPreview)
                 DebugCategory.Connections -> {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        SettingsHeading("Bluetooth接続")
+                        SettingsHeading(stringResource(R.string.bluetooth_connection))
                         val kinds = listOf(BluetoothKind.Earbuds, BluetoothKind.Headphones, BluetoothKind.Speaker)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             kinds.forEachIndexed { index, kind ->
                                 SegmentedActionItem(
-                                    kind.label, "", null, false, { onBluetoothDemo(kind) },
+                                    stringResource(kind.labelRes), "", null, false, { onBluetoothDemo(kind) },
                                     index, kinds.size, if (kind == BluetoothKind.Speaker) Symbols.VolumeUp else Symbols.Headphones,
                                 )
                             }
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        SettingsHeading("決済")
+                        SettingsHeading(stringResource(R.string.payment))
                         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = scheme.surfaceContainerLow) {
                             Box(Modifier.padding(14.dp)) { NfcDemoControls(nfcDemoAmount, onNfcDemo) }
                         }
@@ -1246,17 +1287,17 @@ private fun DebugTab(
                 }
                 DebugCategory.Audio -> {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        SettingsHeading("スペクトラムの確認", Modifier.padding(bottom = 5.dp))
-                        SegmentedActionItem("デモ再生", "サンプル音源でスペクトラムを表示します",
+                        SettingsHeading(stringResource(R.string.spectrum_preview), Modifier.padding(bottom = 5.dp))
+                        SegmentedActionItem(stringResource(R.string.play_demo), stringResource(R.string.play_demo_description),
                             null, false, onDemo, 0, 2, Symbols.MusicNote)
-                        SegmentedActionItem("音域チェック", "低音・中音・高音の反応を確認します",
+                        SegmentedActionItem(stringResource(R.string.frequency_test), stringResource(R.string.frequency_test_description),
                             null, false, onTestRange, 1, 2, Symbols.GraphicEq)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SettingsHeading("現在の解析範囲")
-                        BandLegendItem(scheme.primary, "低音", "${spectrum.range.low.toInt()}–${spectrum.range.bassEnd.toInt()} Hz")
-                        BandLegendItem(scheme.secondary, "中音", "${spectrum.range.bassEnd.toInt()}–${spectrum.range.midEnd.toInt()} Hz")
-                        BandLegendItem(scheme.tertiary, "高音", "${spectrum.range.midEnd.toInt()}–${spectrum.range.high.toInt()} Hz")
+                        SettingsHeading(stringResource(R.string.current_analysis_range))
+                        BandLegendItem(scheme.primary, stringResource(R.string.bass), "${spectrum.range.low.toInt()}–${spectrum.range.bassEnd.toInt()} Hz")
+                        BandLegendItem(scheme.secondary, stringResource(R.string.mids), "${spectrum.range.bassEnd.toInt()}–${spectrum.range.midEnd.toInt()} Hz")
+                        BandLegendItem(scheme.tertiary, stringResource(R.string.treble), "${spectrum.range.midEnd.toInt()}–${spectrum.range.high.toInt()} Hz")
                     }
                 }
             }
@@ -1286,18 +1327,18 @@ private fun NfcDemoControls(savedAmount: Long, onTest: (Long) -> Unit) {
             value = input,
             onValueChange = { input = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("NFCデモの金額") },
-            suffix = { Text("円") },
+            label = { Text(stringResource(R.string.nfc_demo_amount)) },
+            suffix = { Text(stringResource(R.string.yen)) },
             singleLine = true,
             isError = invalid,
-            supportingText = if (invalid) ({ Text("0〜999,999,999円の整数を入力してください") }) else null,
+            supportingText = if (invalid) ({ Text(stringResource(R.string.nfc_amount_range)) }) else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { runPreview() }),
         )
         FilledTonalButton(
             onClick = runPreview, enabled = amount != null, shapes = ButtonDefaults.shapes(),
             modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("金額を保存してデモを表示") }
+        ) { Text(stringResource(R.string.save_amount_show_demo)) }
     }
 }
 

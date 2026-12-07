@@ -2,29 +2,33 @@
 
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPreview?) -> Unit) {
+    val context = LocalContext.current
     val current = active ?: IslandPreview()
     val map = current.navigation
     fun show(preview: IslandPreview) = onPreview(preview.activeOrNull())
 
     Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            SettingsHeading("コンパクト表示", Modifier.padding(bottom = 5.dp))
-            SegmentedSwitchItem("音楽", "", current.music != null, { enabled ->
+            SettingsHeading(stringResource(R.string.compact_display), Modifier.padding(bottom = 5.dp))
+            SegmentedSwitchItem(stringResource(R.string.music), "", current.music != null, { enabled ->
                 show(current.copy(music = if (enabled) IslandPreview.Music() else null))
             }, 0, 3, Symbols.MusicNote)
-            SegmentedSwitchItem("マップ", "", map != null, { enabled ->
-                show(current.copy(navigation = if (enabled) NavigationParser.demoState() else null))
+            SegmentedSwitchItem(stringResource(R.string.maps), "", map != null, { enabled ->
+                show(current.copy(navigation = if (enabled) NavigationParser.demoState(0, context) else null))
             }, 1, 3, Symbols.Layers)
-            SegmentedSwitchItem("充電", "", current.charging != null, { enabled ->
+            SegmentedSwitchItem(stringResource(R.string.charging), "", current.charging != null, { enabled ->
                 show(current.copy(charging = if (enabled) ChargingBanner(watts = 18.4) else null))
             }, 2, 3, Symbols.Bolt)
         }
@@ -32,15 +36,15 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
         if (map != null) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SettingsHeading("マップの移動手段")
-                    val routes = listOf("徒歩", "電車", "新幹線", "車", "飛行機")
+                    SettingsHeading(stringResource(R.string.travel_mode))
+                    val routes = listOf(stringResource(R.string.walking), stringResource(R.string.train), stringResource(R.string.bullet_train), stringResource(R.string.driving), stringResource(R.string.flight))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         routes.forEachIndexed { index, label ->
                             val selected = index == map.demoVariant ||
                                 (index == 3 && map.demoVariant == 5) || (index == 1 && map.demoVariant == 6)
                             FilterChip(
                                 selected = selected,
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(index))) },
+                                onClick = { show(current.copy(navigation = NavigationParser.demoState(index, context))) },
                                 label = { Text(label) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
@@ -50,16 +54,16 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                         3, 5 -> {
                             val roadVariant = if (map.demoVariant == 3) 5 else 3
                             TextButton(
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(roadVariant))) },
+                                onClick = { show(current.copy(navigation = NavigationParser.demoState(roadVariant, context))) },
                                 modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(if (roadVariant == 5) "県道の標識を表示" else "国道の標識を表示") }
+                            ) { Text(if (roadVariant == 5) stringResource(R.string.show_prefectural_sign) else stringResource(R.string.show_national_sign)) }
                         }
                         1, 6 -> {
                             val trainVariant = if (map.demoVariant == 1) 6 else 1
                             TextButton(
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(trainVariant))) },
+                                onClick = { show(current.copy(navigation = NavigationParser.demoState(trainVariant, context))) },
                                 modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(if (trainVariant == 6) "地下鉄を表示" else "山手線を表示") }
+                            ) { Text(if (trainVariant == 6) stringResource(R.string.show_subway) else stringResource(R.string.show_yamanote)) }
                         }
                     }
                 }
@@ -67,17 +71,17 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            SettingsHeading("時計と通話", Modifier.padding(bottom = 5.dp))
+            SettingsHeading(stringResource(R.string.clock_and_call), Modifier.padding(bottom = 5.dp))
             ClockKind.entries.forEachIndexed { index, kind ->
-                SegmentedSwitchItem(kind.label, "", current.clocks.any { it.kind == kind }, { enabled ->
+                SegmentedSwitchItem(stringResource(kind.labelRes), "", current.clocks.any { it.kind == kind }, { enabled ->
                     val clocks = current.clocks.filterNot { it.kind == kind }
                     show(current.copy(clocks = if (enabled) clocks + ClockActivity.sample(kind) else clocks))
                 }, index, ClockKind.entries.size + 1, if (kind == ClockKind.Timer) Symbols.Bolt else Symbols.GraphicEq)
             }
             val callLabel = when (current.call?.phase) {
-                CallPhase.Ringing -> "応答せず着信終了"
-                CallPhase.Ongoing -> "相手側から通話終了"
-                else -> "着信・通話をテスト"
+                CallPhase.Ringing -> stringResource(R.string.end_incoming_call_preview)
+                CallPhase.Ongoing -> stringResource(R.string.end_remote_call_preview)
+                else -> stringResource(R.string.test_calls)
             }
             SegmentedActionItem(
                 callLabel, "", null, false,
@@ -96,7 +100,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
         val timer = current.clocks.firstOrNull { it.kind == ClockKind.Timer }
         if (timer != null && !timer.finished) {
             SegmentedActionItem(
-                "タイマー終了時を表示", "", null, false,
+                stringResource(R.string.show_timer_finished), "", null, false,
                 onClick = {
                     val finished = timer.copy(running = false, valueMs = 0L, finished = true)
                     show(current.copy(clocks = current.clocks.map { if (it.key == timer.key) finished else it }))

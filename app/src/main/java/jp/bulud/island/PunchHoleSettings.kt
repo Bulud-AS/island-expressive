@@ -1,5 +1,7 @@
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.SharedPreferences
 import android.graphics.Rect
 import android.os.Build
@@ -63,9 +65,9 @@ internal fun PunchHoleSettings(prefs: SharedPreferences, overlayRunning: Boolean
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader("パンチホールの回避範囲")
+        SectionHeader(stringResource(R.string.cutout_clearance))
         ExpressiveToggleTile(
-            title = "手動で調整",
+            title = stringResource(R.string.adjust_manually),
             checked = manual,
             onCheckedChange = { manual = it; save() },
             icon = Symbols.Smartphone,
@@ -76,15 +78,21 @@ internal fun PunchHoleSettings(prefs: SharedPreferences, overlayRunning: Boolean
             remember(width, depth, offset, screen, density) { resolvePunchHole(prefs, detected, screen, density) }
         } else detected
         Text(
-            if (manual) "色付きの範囲を、Islandが避ける位置として使います。"
-            else if (area != null) "端末が検出した範囲を使用中" else "端末からパンチホールの情報を取得できません",
+            if (manual) stringResource(R.string.cutout_manual_description)
+            else if (area != null) stringResource(R.string.using_detected_cutout) else stringResource(R.string.cutout_unavailable),
             style = MaterialTheme.typography.bodySmall,
         )
         val scheme = MaterialTheme.colorScheme
-        Canvas(Modifier.fillMaxWidth().height(72.dp).semantics {
-            contentDescription = if (area == null) "パンチホールの回避範囲なし"
-            else "回避範囲のプレビュー。幅 ${(area.width() / density).roundToInt()} dp、上端から ${(area.bottom / density).roundToInt()} dp"
-        }) {
+        val previewDescription = if (area == null) {
+            stringResource(R.string.no_cutout_clearance)
+        } else {
+            stringResource(
+                R.string.cutout_clearance_preview,
+                (area.width() / density).roundToInt(),
+                (area.bottom / density).roundToInt(),
+            )
+        }
+        Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = previewDescription }) {
             drawRoundRect(scheme.surfaceContainerHighest, cornerRadius = CornerRadius(14.dp.toPx()))
             if (area != null && screen > 0) {
                 val scale = (size.width - 20.dp.toPx()) / screen
@@ -98,9 +106,9 @@ internal fun PunchHoleSettings(prefs: SharedPreferences, overlayRunning: Boolean
         }
         if (manual) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedSliderItem("幅", width, 12f..96f, { width = it; save() }, 0, 3)
-                SegmentedSliderItem("上端からの深さ", depth, 8f..100f, { depth = it; save() }, 1, 3)
-                SegmentedSliderItem("中心からの左右位置", offset, -180f..180f, { offset = it; save() }, 2, 3)
+                SegmentedSliderItem(stringResource(R.string.width), width, 12f..96f, { width = it; save() }, 0, 3)
+                SegmentedSliderItem(stringResource(R.string.depth_from_top), depth, 8f..100f, { depth = it; save() }, 1, 3)
+                SegmentedSliderItem(stringResource(R.string.offset_from_center), offset, -180f..180f, { offset = it; save() }, 2, 3)
             }
         }
     }

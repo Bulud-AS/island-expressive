@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,9 +52,14 @@ private object SystemStatusCache {
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
+    val timeDescription = stringResource(R.string.time_description, clock)
+    val batteryDescription = if (battery >= 0) {
+        if (charging) stringResource(R.string.battery_charging_description, battery)
+        else stringResource(R.string.battery_description, battery)
+    } else ""
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(clock, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { contentDescription = "時刻 $clock" })
+        Text(clock, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, modifier = Modifier.semantics { contentDescription = timeDescription })
         if (battery >= 0) Text("$battery%${if (charging) " ＋" else ""}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-            modifier = Modifier.semantics { contentDescription = "バッテリー残量 $battery パーセント${if (charging) "、充電中" else ""}" })
+            modifier = Modifier.semantics { contentDescription = batteryDescription })
     }
 }

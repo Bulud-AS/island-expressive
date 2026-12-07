@@ -67,4 +67,30 @@ class SpectrumAnalyzerTest {
         assertEquals(fullVol[4], bluetoothAbsVol[4], 0.01f)
         assertTrue(muted.all { it == 0f })
     }
+
+    @Test fun brokenOemVolumeCurveFallsBackToNormalizedSpeakerAttenuation() {
+        // Standard Android: reportedMaxDb == 0f -> reportedDb is trusted verbatim.
+        assertEquals(-21.5f, resolveSpectrumVolumeDb(7, 0, 16, -21.5f, 0f, -58f), 0.01f)
+        // MagicOS-like 10x index bug: reportedMaxDb == -48.33f -> normalized fallback anchored to -61 dB floor.
+        val vol2Db = resolveSpectrumVolumeDb(2, 0, 16, -61.0f, -48.33f, -61.0f)
+        val vol7Db = resolveSpectrumVolumeDb(7, 0, 16, -56.2f, -48.33f, -61.0f)
+        val vol12Db = resolveSpectrumVolumeDb(12, 0, 16, -51.83f, -48.33f, -61.0f)
+        val vol16Db = resolveSpectrumVolumeDb(16, 0, 16, -48.33f, -48.33f, -61.0f)
+        assertEquals(-45.14f, vol2Db, 0.2f)
+        assertEquals(-22.72f, vol7Db, 0.2f)
+        assertEquals(-7.93f, vol12Db, 0.2f)
+        assertEquals(0f, vol16Db, 0.01f)
+        assertEquals(Float.NEGATIVE_INFINITY, resolveSpectrumVolumeDb(0, 0, 16, -61.0f, -48.33f, -61.0f))
+
+        // Measured Magic V3 Apple Music RMS at vol 2 (-58.0 dB), vol 7 (-33.0 dB), vol 12 (-19.9 dB)
+        // should produce consistent bars across volumes.
+        val data = ByteArray(1024); data[2 * 16] = 64
+        val analyzer = SpectrumAnalyzer()
+        val low = analyzer.visualizer(data, 48000, rmsMb = -5800, outputVolumeDb = vol2Db, softwareVolumeApplied = true)[4]
+        val mid = analyzer.visualizer(data, 48000, rmsMb = -3300, outputVolumeDb = vol7Db, softwareVolumeApplied = true)[4]
+        val high = analyzer.visualizer(data, 48000, rmsMb = -1990, outputVolumeDb = vol12Db, softwareVolumeApplied = true)[4]
+        assertTrue("low=$low should be active", low > 0.5f)
+        assertEquals(mid, low, 0.12f)
+        assertEquals(mid, high, 0.12f)
+    }
 }

@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -213,7 +214,7 @@ class MusicListener : NotificationListenerService() {
         }.getOrNull() ?: return
         recentWalletPurchases[sbn.key] = timestamp
         if (recentWalletPurchases.size > 16) recentWalletPurchases.remove(recentWalletPurchases.keys.first())
-        publishNfcNotice(this, NfcNotice.walletPurchase(amount))
+        publishNfcNotice(this, NfcNotice.walletPurchase(amount, this))
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -294,7 +295,7 @@ class MusicListener : NotificationListenerService() {
         val isAppleMusic = playback != null && entry?.controller?.packageName == AppleMusicPackage
         val actions = playback?.actions ?: 0L
         IslandBus.update { old -> old.copy(
-            title = if (entry == null) "" else title.ifBlank { "再生情報を取得中" },
+            title = if (entry == null) "" else title.ifBlank { IslandLanguage.text(this, R.string.loading_playback_info) },
             artist = artist, composer = composer,
             artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
             playing = playing,
@@ -319,7 +320,7 @@ class MusicListener : NotificationListenerService() {
         calls.clear()
         diagnostic = "sessions=0 selected=none disconnected=true"
         if (!IslandBus.state.value.local) IslandBus.update {
-            it.copy(playing = false, sourcePackage = "", title = "音楽連携が解除されました", artwork = null,
+            it.copy(playing = false, sourcePackage = "", title = IslandLanguage.text(this, R.string.music_disconnected), artwork = null,
                 canSeek = false, canSkipPrevious = false, canSkipNext = false)
         }
     }

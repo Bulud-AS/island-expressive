@@ -24,6 +24,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal const val HideOnLockScreenPreference = "hide_on_lock_screen"
+
 class IslandService : Service() {
     companion object {
         private const val OverlayRequested = "overlay_requested"
@@ -123,6 +125,9 @@ class IslandService : Service() {
     private var batteryVoltageMillivolts = 0
     private var chargingBannerJob: Job? = null
     private var callScreenReady = false
+    private var hideOnLockScreen = false
+    private var languageTags = ""
+    private fun localizedText(id: Int, vararg args: Any) = IslandLanguage.text(this, id, *args)
     private fun isScreenReady(): Boolean =
         getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -131,7 +136,7 @@ class IslandService : Service() {
     }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            updateCallScreenReady()
+            callScreenReady = intent?.action != Intent.ACTION_SCREEN_OFF && isScreenReady()
             val state = IslandBus.state.value
             if (!callScreenReady && state.bluetoothNotice != null) {
                 IslandBus.update { it.copy(bluetoothNotice = null) }
@@ -142,7 +147,8 @@ class IslandService : Service() {
                 state.nfc?.isWalletPurchase == true
             ) {
                 IslandBus.update { if (it.nfc?.isWalletPurchase == true) it.copy(nfc = null) else it }
-            } else if (state.call != null) {
+            }
+            if (hideOnLockScreen || state.call != null) {
                 refreshDisplay(IslandBus.state.value)
             }
         }
@@ -246,9 +252,10 @@ class IslandService : Service() {
         bluetoothConnections.register()
         statusBar = StatusBarControl(this)
         updateCallScreenReady()
+        hideOnLockScreen = getSharedPreferences("island", MODE_PRIVATE).getBoolean(HideOnLockScreenPreference, false)
+        languageTags = resources.configuration.locales.toLanguageTags()
         LocalAdb.autoConnect(this)
-        val notifications = getSystemService(NotificationManager::class.java)
-        notifications.createNotificationChannel(NotificationChannel("island", "Islandの実行状態", NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null) })
+        updateNotificationChannel()
         foreground()
         val batteryFilter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -352,6 +359,15 @@ class IslandService : Service() {
             while (isActive) {
                 if (visualizer != null) withContext(Dispatchers.IO) { refreshSpectrumVolume() }
                 val playback = IslandBus.state.value
+                if (hideOnLockScreen && playback.overlay) {
+                    // USER_PRESENT can arrive before KeyguardManager reports that the lock screen is gone.
+                    val screenReady = isScreenReady()
+                    if (callScreenReady != screenReady) {
+                        callScreenReady = screenReady
+                        if (screenReady) bluetoothConnections.onScreenReady()
+                        refreshDisplay(IslandBus.state.value)
+                    }
+                }
                 if (playback.overlay && playback.playing && !playback.local && !capturing.get() && (visualizerRevision != playback.mediaRevision || (visualizer == null && SystemClock.elapsedRealtime() - lastGlobalAttempt > 10000)) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     visualizerRevision = playback.mediaRevision
                     lastGlobalAttempt = SystemClock.elapsedRealtime(); IslandBus.silence(); attachVisualizer(0)
@@ -394,13 +410,13 @@ class IslandService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, "island").setSmallIcon(jp.bulud.island.R.drawable.ic_island)
             .setContentTitle("Island Expressive")
-            .setContentText(if (suspended) "PayPay利用中のため一時停止中" else "音楽の状態を表示中 · タップして設定")
+            .setContentText(if (suspended) localizedText(R.string.paused_for_paypay) else localizedText(R.string.showing_music_tap_settings))
             .setContentIntent(open).setOngoing(true)
         if (suspended) {
             val resume = PendingIntent.getService(this, 2, Intent(this, javaClass).setAction(RESUME_PAYMENT), PendingIntent.FLAG_IMMUTABLE)
-            builder.addAction(Notification.Action.Builder(null, "再開", resume).build())
+            builder.addAction(Notification.Action.Builder(null, localizedText(R.string.resume), resume).build())
         }
-        builder.addAction(Notification.Action.Builder(null, "終了", stop).build())
+        builder.addAction(Notification.Action.Builder(null, localizedText(R.string.end), stop).build())
         startForeground(1, builder.build(), type)
     }
 
@@ -421,11 +437,11 @@ class IslandService : Service() {
                 }
                 POSITION -> { if (IslandBus.state.value.overlay) showOverlay(); overlay?.reposition(); refreshDisplay(IslandBus.state.value) }
                 PLAY -> intent.data?.let { play(it) }
-                DEMO -> playAsset("orbit.wav", "Orbit", "Island Studio · オリジナル音源")
-                TEST -> playAsset("frequency-check.wav", "低音 → 中音 → 高音", "音域チェック · 100 / 750 / 6000 Hz")
+                DEMO -> playAsset("orbit.wav", "Orbit", localizedText(R.string.island_studio_original))
+                TEST -> playAsset("frequency-check.wav", localizedText(R.string.test_audio_bands), localizedText(R.string.test_audio_frequencies))
                 TOGGLE, SEEK, BACK_TEN, FORWARD_TEN, PREVIOUS, NEXT ->
                     controlMedia(intent.action.orEmpty(), intent.getLongExtra("position", 0L))
-                EXTERNAL -> { releasePlayer(); IslandBus.update { it.copy(local = false, playing = false, title = "音楽を待っています", artist = "音楽アプリで曲を再生してください", artwork = null, duration = 0, position = 0, canSeek = false, canSkipPrevious = false, canSkipNext = false) } }
+                EXTERNAL -> { releasePlayer(); IslandBus.update { it.copy(local = false, playing = false, title = localizedText(R.string.waiting_for_music), artist = localizedText(R.string.play_music_in_an_app), artwork = null, duration = 0, position = 0, canSeek = false, canSkipPrevious = false, canSkipNext = false) } }
                 RESUME_PAYMENT -> {
                     IslandBus.foreground(packageName)
                     AccessibilityControl.resumeAfterPayPay(this)
@@ -439,13 +455,13 @@ class IslandService : Service() {
             }
         } catch (e: Exception) {
             if (intent?.action == CAPTURE) stopCapture()
-            IslandBus.update { it.copy(message = "操作を完了できませんでした。${e.localizedMessage ?: "設定を確認してください"}") }
+            IslandBus.update { it.copy(message = localizedText(R.string.operation_failed, e.localizedMessage ?: localizedText(R.string.check_settings))) }
         }
         return if (IslandBus.state.value.overlay && overlayRequested(this)) START_STICKY else START_NOT_STICKY
     }
 
     private fun showOverlay() {
-        if (!Settings.canDrawOverlays(this)) { IslandBus.update { it.copy(message = "「他のアプリの上に重ねて表示」を許可してください。") }; return }
+        if (!Settings.canDrawOverlays(this)) { IslandBus.update { it.copy(message = localizedText(R.string.grant_draw_over_other_apps)) }; return }
         IslandBus.update { it.copy(overlay = true, message = "") }
         refreshDisplay(IslandBus.state.value)
     }
@@ -494,7 +510,7 @@ class IslandService : Service() {
         if (AccessibilityControl.isSuspendedForPayPay(this) != lastSuspendedNotification) {
             foreground()
         }
-        if (!DisplayPolicy.enabled(state)) {
+        if (!DisplayPolicy.enabled(state) || (hideOnLockScreen && !callScreenReady)) {
             removeOverlay()
             statusBar.sync(false)
             return
@@ -512,6 +528,30 @@ class IslandService : Service() {
     }
     internal fun onTopOverlayConnectionChanged() {
         refreshDisplay(IslandBus.state.value)
+    }
+    internal fun onLockScreenPreferenceChanged() {
+        hideOnLockScreen = getSharedPreferences("island", MODE_PRIVATE).getBoolean(HideOnLockScreenPreference, false)
+        updateCallScreenReady()
+        refreshDisplay(IslandBus.state.value)
+    }
+
+    internal fun onLanguageChanged() {
+        IslandBus.update { old ->
+            val navDemo = old.preview?.navigation?.takeIf { it.demo }
+            if (navDemo != null) {
+                old.copy(preview = old.preview.copy(navigation = NavigationParser.demoState(navDemo.demoVariant, this)))
+            } else old
+        }
+        removeOverlay()
+        updateNotificationChannel()
+        foreground()
+        refreshDisplay(IslandBus.state.value)
+    }
+
+    private fun updateNotificationChannel() {
+        val channel = NotificationChannel("island", localizedText(R.string.running_notification_channel), NotificationManager.IMPORTANCE_LOW)
+        channel.setSound(null, null)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
     internal fun onBluetoothPermissionGranted() {
         bluetoothConnections.showAlreadyConnectedAudio()
@@ -537,7 +577,7 @@ class IslandService : Service() {
         val p = MediaPlayer(); player = p
         p.setDataSource(this, uri)
         val metadata = MediaMetadataRetriever()
-        var title = "選択した音楽"; var artist = "ローカルファイル"; var composer = ""; var art: android.graphics.Bitmap? = null
+        var title = localizedText(R.string.selected_music); var artist = localizedText(R.string.local_file); var composer = ""; var art: android.graphics.Bitmap? = null
         runCatching {
             metadata.setDataSource(this, uri)
             title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: title
@@ -552,16 +592,16 @@ class IslandService : Service() {
 
     private fun prepare(p: MediaPlayer, title: String, artist: String, composer: String = artist) {
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        IslandBus.update { it.copy(title = title, artist = artist, composer = composer, local = true, playing = false, canSeek = false, canSkipPrevious = false, canSkipNext = false, sourcePackage = packageName, message = "", source = "音声を準備中", artwork = if (artist.startsWith("Island Studio") || title.startsWith("低音")) null else it.artwork) }
+        IslandBus.update { it.copy(title = title, artist = artist, composer = composer, local = true, playing = false, canSeek = false, canSkipPrevious = false, canSkipNext = false, sourcePackage = packageName, message = "", source = localizedText(R.string.preparing_audio), artwork = if (artist.startsWith("Island Studio") || title == localizedText(R.string.test_audio_bands)) null else it.artwork) }
         p.setOnPreparedListener {
             if (player !== p) return@setOnPreparedListener
             IslandBus.update { it.copy(canSeek = true, canSkipPrevious = true, duration = p.duration.toLong(), position = 0L) }
             if (requestFocus()) { p.start(); attachVisualizer(p.audioSessionId); updatePlayback(true); foreground() }
-            else IslandBus.update { it.copy(message = "別のアプリが音声を使用中です。再生ボタンで再試行してください。") }
+            else IslandBus.update { it.copy(message = localizedText(R.string.audio_busy)) }
         }
         p.setOnCompletionListener { updatePlayback(false); IslandBus.silence() }
         p.setOnErrorListener { _, _, _ ->
-            releasePlayer(); IslandBus.update { it.copy(playing = false, local = false, source = "音声を再生できません", message = "この音声形式は再生できません。別のファイルを選んでください。") }; true
+            releasePlayer(); IslandBus.update { it.copy(playing = false, local = false, source = localizedText(R.string.cannot_play_audio), message = localizedText(R.string.unsupported_audio_format)) }; true
         }
         localSession = android.media.session.MediaSession(this, "Island playback").apply {
             setCallback(object : android.media.session.MediaSession.Callback() {
@@ -600,7 +640,7 @@ class IslandService : Service() {
             runCatching {
                 if (p.isPlaying) { p.pause(); updatePlayback(false); IslandBus.silence() }
                 else if (requestFocus()) { p.start(); updatePlayback(true) }
-            }.onFailure { IslandBus.update { it.copy(message = "準備ができるまでお待ちください。") } }
+            }.onFailure { IslandBus.update { it.copy(message = localizedText(R.string.wait_until_ready)) } }
         } else {
             val controller = MusicListener.current ?: return
             sendExternalCommand(controller, "toggle")
@@ -642,7 +682,7 @@ class IslandService : Service() {
             }
         }.onFailure {
             Log.w("IslandService", "Could not handle $action", it)
-            IslandBus.update { state -> state.copy(message = "再生操作を完了できませんでした。") }
+            IslandBus.update { state -> state.copy(message = localizedText(R.string.media_control_failed)) }
         }
     }
 
@@ -656,23 +696,21 @@ class IslandService : Service() {
                 controller.playbackState?.activeQueueItemId == itemId
         }
 
+        val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
+        val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && mediaCommands.withLock {
+            if (!stillSelected()) return
+            withContext(Dispatchers.IO) {
+                StatusBarControl.controlAppleMusic(controller.sessionToken, "seek", position)
+            }
+        }
+        if (sentByBridge) return
         val sent = mediaCommands.withLock {
             if (!stillSelected()) return
             runCatching { controller.transportControls.seekTo(position) }.isSuccess
         }
-        if (controller.packageName == MusicListener.AppleMusicPackage && StatusBarControl.hasMediaBridge) {
-            if (sent) delay(750L)
-            val retried = mediaCommands.withLock {
-                if (!stillSelected() || (sent && !MusicListener.isSeekPending(controller, position, target.duration))) return
-                withContext(Dispatchers.IO) {
-                    StatusBarControl.controlAppleMusic(controller.sessionToken, "seek", position)
-                }
-            }
-            if (retried) return
-        }
         if (!sent && stillSelected()) {
             MusicListener.clearExpectedSeek()
-            IslandBus.update { it.copy(message = "再生中のアプリにシーク操作を送れませんでした。") }
+            IslandBus.update { it.copy(message = localizedText(R.string.seek_send_failed)) }
         }
     }
 
@@ -692,15 +730,17 @@ class IslandService : Service() {
                 val command = if (requested != "toggle") requested
                     else if (SessionSelection.playing(controller.playbackState?.state ?: 0)) "pause"
                     else "play"
-                val applePlayPause = controller.packageName == MusicListener.AppleMusicPackage && requested == "toggle"
-                val sentByBridge = applePlayPause && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
+                val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
+                val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
                     StatusBarControl.controlAppleMusic(controller.sessionToken, command, 0L)
                 }
                 if (sentByBridge || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
                 runCatching {
-                    val key = if (applePlayPause) when (command) {
+                    val key = if (appleMusic) when (command) {
                         "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
                         "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
                         else -> null
                     } else null
                     if (key != null && controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))) {
@@ -713,7 +753,7 @@ class IslandService : Service() {
                         else -> Unit
                     }
                 }.onFailure {
-                    IslandBus.update { it.copy(message = "再生中のアプリに操作を送れませんでした。") }
+                    IslandBus.update { it.copy(message = localizedText(R.string.send_media_control_failed)) }
                 }
             }
         }
@@ -723,7 +763,9 @@ class IslandService : Service() {
         val audio = getSystemService(AudioManager::class.java)
         val result = runCatching {
             val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (index == 0 || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Pair(Float.NEGATIVE_INFINITY, true)
+            val minIndex = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+            val maxIndex = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (index <= minIndex || audio.isStreamMute(AudioManager.STREAM_MUSIC)) Pair(Float.NEGATIVE_INFINITY, true)
             else if (Build.VERSION.SDK_INT >= 33) {
                 val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
                 val device = audio.getAudioDevicesForAttributes(attributes).firstOrNull()
@@ -732,8 +774,12 @@ class IslandService : Service() {
                     val isBluetooth = device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-                    val db = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, device.type)
-                    Pair(if (db.isFinite()) db else 0f, !isBluetooth)
+                    val reportedDb = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, device.type)
+                    val reportedMaxDb = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, maxIndex, device.type)
+                    val minPositiveIndex = (minIndex + 1).coerceAtMost(maxIndex)
+                    val reportedMinPositiveDb = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, minPositiveIndex, device.type)
+                    val db = resolveSpectrumVolumeDb(index, minIndex, maxIndex, reportedDb, reportedMaxDb, reportedMinPositiveDb)
+                    Pair(db, !isBluetooth)
                 }
             } else Pair(0f, true)
         }.getOrDefault(Pair(0f, true))
@@ -747,7 +793,7 @@ class IslandService : Service() {
         val revision = IslandBus.state.value.mediaRevision
         visualizer?.release(); visualizer = null
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            IslandBus.update { it.copy(source = "音声解析の許可が必要", message = "音声解析を許可するとスペクトラムが動きます。") }; return
+            IslandBus.update { it.copy(source = localizedText(R.string.visualizer_permission_needed), message = localizedText(R.string.allow_audio_to_show_spectrum)) }; return
         }
         try {
             scope.launch(Dispatchers.IO) { refreshSpectrumVolume() }
@@ -810,9 +856,9 @@ class IslandService : Service() {
                 }, Visualizer.getMaxCaptureRate(), false, true)
                 enabled = true
             }
-            IslandBus.update { it.copy(source = if (session == 0) "実音声 · 出力FFT（共有なし）" else "実音声 · セッションFFT", message = "") }
+            IslandBus.update { it.copy(source = if (session == 0) localizedText(R.string.output_fft) else localizedText(R.string.session_fft), message = "") }
         } catch (_: Exception) {
-            IslandBus.update { it.copy(source = "解析機能を使用できません", message = "この端末ではセッション解析を使用できません。「他アプリの音を解析」も試せます。") }
+            IslandBus.update { it.copy(source = localizedText(R.string.analysis_unavailable), message = localizedText(R.string.session_analysis_unavailable)) }
         }
     }
 
@@ -820,15 +866,15 @@ class IslandService : Service() {
         stopCapture(); releasePlayer(); IslandBus.update { it.copy(local = false) }
         val sessionGen = synchronized(captureLock) { ++captureGeneration }
         // The mediaProjection FGS type must be active before obtaining the projection.
-        val notification = Notification.Builder(this, "island").setSmallIcon(R.drawable.ic_island).setContentTitle("Island · 音声を解析中").setContentText("音声は端末内で解析され、保存・送信されません").setOngoing(true).build()
+        val notification = Notification.Builder(this, "island").setSmallIcon(R.drawable.ic_island).setContentTitle(localizedText(R.string.analyzing_audio)).setContentText(localizedText(R.string.audio_is_processed_locally)).setOngoing(true).build()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         startForeground(1, notification, type)
         val pm = getSystemService(MediaProjectionManager::class.java)
-        val token = checkNotNull(pm.getMediaProjection(code, data)) { "音声取得の許可を確認できませんでした" }
+        val token = checkNotNull(pm.getMediaProjection(code, data)) { localizedText(R.string.audio_capture_permission_failed) }
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
                 if (stopCapture(expectedGeneration = sessionGen)) {
-                    IslandBus.update { it.copy(message = "音声取得が終了しました。再開するにはもう一度許可してください。") }
+                    IslandBus.update { it.copy(message = localizedText(R.string.audio_capture_ended)) }
                 }
             }
         }
@@ -856,10 +902,10 @@ class IslandService : Service() {
                 record = audio
                 recordReleased = released
             }
-            check(audio.state == AudioRecord.STATE_INITIALIZED) { "音声取得を初期化できませんでした" }
+            check(audio.state == AudioRecord.STATE_INITIALIZED) { localizedText(R.string.audio_capture_init_failed) }
             audio.startRecording()
             capturing.set(true)
-            IslandBus.update { it.copy(capture = true, source = "実音声 · 再生音声FFT", message = "音楽アプリで曲を再生してください。取得を許可した音声に反応します。") }
+            IslandBus.update { it.copy(capture = true, source = localizedText(R.string.playback_capture_fft), message = localizedText(R.string.play_audio_for_capture)) }
             val worker = Thread({
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
                 val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
@@ -869,7 +915,7 @@ class IslandService : Service() {
                     while (capturing.get() && captureGeneration == sessionGen && !Thread.currentThread().isInterrupted) {
                         val count = audio.read(hop, offset, hop.size - offset, AudioRecord.READ_BLOCKING)
                         if (count <= 0) {
-                            if (capturing.get() && captureGeneration == sessionGen) throw IllegalStateException("音声取得が中断されました")
+                            if (capturing.get() && captureGeneration == sessionGen) throw IllegalStateException(localizedText(R.string.audio_capture_interrupted))
                             break
                         }
                         if (captureGeneration != sessionGen || !capturing.get()) break
@@ -896,7 +942,7 @@ class IslandService : Service() {
                     if (capturing.get() && captureGeneration == sessionGen) {
                         main.post {
                             if (stopCapture(expectedGeneration = sessionGen)) {
-                                IslandBus.update { it.copy(message = "音声取得が中断されました。再度許可してください。") }
+                                IslandBus.update { it.copy(message = localizedText(R.string.audio_capture_interrupted_regrant)) }
                             }
                         }
                     }
@@ -953,7 +999,7 @@ class IslandService : Service() {
             oldCallback?.let { runCatching { token.unregisterCallback(it) } }
             runCatching { token.stop() }
         }
-        IslandBus.update { it.copy(capture = false, source = if (player != null) it.source else "待機中", levels = List(9) { 0f }) }
+        IslandBus.update { it.copy(capture = false, source = if (player != null) it.source else localizedText(R.string.idle), levels = List(9) { 0f }) }
         foreground()
         return true
     }
@@ -970,11 +1016,21 @@ class IslandService : Service() {
         }
     }
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { super.onConfigurationChanged(newConfig); overlay?.reposition() }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val newLanguageTags = newConfig.locales.toLanguageTags()
+        if (languageTags != newLanguageTags) {
+            languageTags = newLanguageTags
+            onLanguageChanged()
+        } else {
+            overlay?.reposition()
+        }
+    }
     override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         val state = IslandBus.state.value
         writer.println("overlay=${state.overlay} playing=${state.playing} capture=${state.capture} local=${state.local} statusBarConnected=${state.statusBarConnected} mediaBridge=${StatusBarControl.hasMediaBridge}")
         writer.println("overlayRequested=${overlayRequested(this)} notificationAccess=${MusicListener.hasAccess(this)} listenerConnected=${MusicListener.isConnected}")
+        writer.println("hideOnLockScreen=$hideOnLockScreen screenReady=$callScreenReady")
         writer.println("mediaPositionMs=${state.position} mediaDurationMs=${state.duration} canSkipPrevious=${state.canSkipPrevious} canSkipNext=${state.canSkipNext} lastMediaControl=$lastMediaControl")
         val sample = state.preview
         val previewName = listOfNotNull(
@@ -1032,7 +1088,7 @@ class IslandService : Service() {
         unregisterReceiver(volumeReceiver)
         unregisterReceiver(batteryReceiver)
         unregisterReceiver(screenReceiver)
-        IslandBus.update { it.copy(overlay = false, capture = false, playing = false, local = false, source = "待機中") }
+        IslandBus.update { it.copy(overlay = false, capture = false, playing = false, local = false, source = localizedText(R.string.idle)) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

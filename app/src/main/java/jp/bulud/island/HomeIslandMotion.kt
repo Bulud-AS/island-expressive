@@ -22,9 +22,9 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-internal enum class HomeIslandCue(val label: String) {
-    Idle(""), Music("音楽"), Navigation("マップ"), Charging("充電"), Timer("タイマー"),
-    Stopwatch("ストップウォッチ"), Call("通話"), Payment("決済"), Bluetooth("Bluetooth");
+internal enum class HomeIslandCue(val label: String, val labelRes: Int = 0) {
+    Idle(""), Music("音楽", R.string.music), Navigation("マップ", R.string.maps), Charging("充電", R.string.charging), Timer("タイマー", R.string.timer),
+    Stopwatch("ストップウォッチ", R.string.stopwatch), Call("通話", R.string.call), Payment("決済", R.string.payment), Bluetooth("Bluetooth", R.string.bluetooth);
 
     companion object {
         fun from(display: IslandState, visible: Boolean): HomeIslandCue {

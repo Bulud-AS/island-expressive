@@ -2,6 +2,8 @@
 
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.animation.animateColorAsState
@@ -33,13 +35,13 @@ import kotlin.math.roundToInt
 
 internal const val PaymentBackgroundPreference = "payment_background_shape"
 
-internal enum class PaymentBackground(val label: String, val polygon: RoundedPolygon? = null) {
-    Standard("角丸"),
-    Circle("円", MaterialShapes.Circle),
-    Arch("アーチ", MaterialShapes.Arch),
-    Cookie6("クッキー6", MaterialShapes.Cookie6Sided),
-    Cookie9("クッキー9", MaterialShapes.Cookie9Sided),
-    SoftBurst("バースト", MaterialShapes.SoftBurst);
+internal enum class PaymentBackground(val label: Int, val polygon: RoundedPolygon? = null) {
+    Standard(R.string.shape_rounded),
+    Circle(R.string.shape_circle, MaterialShapes.Circle),
+    Arch(R.string.shape_arch, MaterialShapes.Arch),
+    Cookie6(R.string.shape_cookie6, MaterialShapes.Cookie6Sided),
+    Cookie9(R.string.shape_cookie9, MaterialShapes.Cookie9Sided),
+    SoftBurst(R.string.shape_burst, MaterialShapes.SoftBurst);
 
     @Composable
     fun outline(cornerRadius: Dp = PaymentIslandOptions.DEFAULT_CORNER_RADIUS_DP.dp): Shape =
@@ -288,7 +290,7 @@ internal fun PaymentBackgroundSettings(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
-            title = "決済Islandの図形",
+            title = stringResource(R.string.payment_shape),
             trailing = {
                 TextButton(
                     onClick = { PaymentBackgroundPreferences.reset(prefs) },
@@ -296,7 +298,7 @@ internal fun PaymentBackgroundSettings(
                     shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 ) {
-                    Text("初期値に戻す", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.reset_defaults), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
             },
         )
@@ -354,7 +356,7 @@ internal fun PaymentBackgroundSettings(
                                                 ),
                                         )
                                         Text(
-                                            background.label,
+                                            stringResource(background.label),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
                                             textAlign = TextAlign.Center,
@@ -370,7 +372,7 @@ internal fun PaymentBackgroundSettings(
             }
 
             SegmentedSliderItem(
-                label = "大きさ",
+                label = stringResource(R.string.size),
                 value = options.sizeDp,
                 range = PaymentIslandOptions.SizeRange,
                 onValueChange = { value ->
@@ -383,7 +385,7 @@ internal fun PaymentBackgroundSettings(
 
             val cornerClamped = isStandard && options.cornerRadiusDp > options.sizeDp / 2f + 0.5f
             SegmentedSliderItem(
-                label = "角丸（アール）",
+                label = stringResource(R.string.corner_radius),
                 value = options.cornerRadiusDp,
                 range = PaymentIslandOptions.CornerRadiusRange,
                 onValueChange = { value ->
@@ -391,17 +393,18 @@ internal fun PaymentBackgroundSettings(
                 },
                 index = 2,
                 count = itemCount,
-                valueLabel = if (isStandard) "${options.effectiveCornerRadiusDp.roundToInt()} dp" else "対象外",
+                valueLabel = if (isStandard) "${options.effectiveCornerRadiusDp.roundToInt()} dp" else stringResource(R.string.not_applicable),
                 enabled = isStandard,
                 supportingText = when {
-                    !isStandard -> "「角丸」選択時に調整できます"
-                    cornerClamped -> "大きさの半分（${(options.sizeDp / 2f).roundToInt()} dp）まで適用されます"
+                    !isStandard -> stringResource(R.string.rounded_shape_only)
+                    cornerClamped -> stringResource(R.string.corner_limit, (options.sizeDp / 2f).roundToInt())
                     else -> null
                 },
             )
 
+            val offsetXValue = options.offsetXDp.roundToInt()
             SegmentedSliderItem(
-                label = "左右の位置",
+                label = stringResource(R.string.horizontal_position),
                 value = options.offsetXDp,
                 range = PaymentIslandOptions.OffsetXRange,
                 onValueChange = { value ->
@@ -410,11 +413,16 @@ internal fun PaymentBackgroundSettings(
                 },
                 index = 3,
                 count = itemCount,
-                valueLabel = formatPaymentHorizontalOffset(options.offsetXDp),
+                valueLabel = when {
+                    offsetXValue == 0 -> stringResource(R.string.center)
+                    offsetXValue < 0 -> stringResource(R.string.offset_left, -offsetXValue)
+                    else -> stringResource(R.string.offset_right, offsetXValue)
+                },
             )
 
+            val offsetYValue = options.offsetYDp.roundToInt()
             SegmentedSliderItem(
-                label = "上下の位置",
+                label = stringResource(R.string.vertical_position),
                 value = options.offsetYDp,
                 range = PaymentIslandOptions.OffsetYRange,
                 onValueChange = { value ->
@@ -423,7 +431,11 @@ internal fun PaymentBackgroundSettings(
                 },
                 index = 4,
                 count = itemCount,
-                valueLabel = formatPaymentVerticalOffset(options.offsetYDp),
+                valueLabel = when {
+                    offsetYValue == 0 -> stringResource(R.string.standard)
+                    offsetYValue < 0 -> "$offsetYValue dp"
+                    else -> "+$offsetYValue dp"
+                },
             )
         }
 
@@ -432,7 +444,7 @@ internal fun PaymentBackgroundSettings(
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
-            Text("決済デモを表示")
+            Text(stringResource(R.string.show_payment_demo))
         }
     }
 }

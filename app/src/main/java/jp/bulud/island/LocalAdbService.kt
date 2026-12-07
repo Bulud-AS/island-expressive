@@ -22,7 +22,7 @@ class LocalAdbService : Service() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("adb_pairing", "端末内ADBのペアリング", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel("adb_pairing", IslandLanguage.text(this, R.string.adb_pairing_channel), NotificationManager.IMPORTANCE_HIGH),
         )
         showNotification(LocalAdb.state.value)
         LocalAdb.prepare(this)
@@ -48,24 +48,31 @@ class LocalAdbService : Service() {
             Intent(this, javaClass).setAction(CANCEL),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val messageText = state.message.ifBlank { IslandLanguage.text(this, R.string.not_connected) }
         val builder = Notification.Builder(this, "adb_pairing")
             .setSmallIcon(R.drawable.ic_island)
-            .setContentTitle("Islandのペアリング")
-            .setContentText(state.message)
-            .setStyle(Notification.BigTextStyle().bigText(state.message))
+            .setContentTitle(IslandLanguage.text(this, R.string.adb_pairing_notification_title))
+            .setContentText(messageText)
+            .setStyle(Notification.BigTextStyle().bigText(messageText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
         if (!state.busy) {
-            val actionLabel = if (state.pairingPort != null) "コードを入力" else "ポート・コードを入力"
-            val inputLabel = if (state.pairingPort != null) "6桁のペア設定コード" else "ポート コード（例：37123 012345）"
+            val actionLabel = IslandLanguage.text(
+                this,
+                if (state.pairingPort != null) R.string.adb_enter_code_action else R.string.adb_enter_port_code_action,
+            )
+            val inputLabel = IslandLanguage.text(
+                this,
+                if (state.pairingPort != null) R.string.adb_six_digit_pairing_code else R.string.adb_port_code_hint,
+            )
             builder.addAction(
                 Notification.Action.Builder(null, actionLabel, replyIntent)
                     .addRemoteInput(RemoteInput.Builder(CODE).setLabel(inputLabel).build())
                     .build(),
             )
         }
-        builder.addAction(Notification.Action.Builder(null, "終了", stopIntent).build())
+        builder.addAction(Notification.Action.Builder(null, IslandLanguage.text(this, R.string.end), stopIntent).build())
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(20, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -76,13 +83,13 @@ class LocalAdbService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             CANCEL -> {
-                LocalAdb.cancel()
+                LocalAdb.cancel(this)
                 stopSelf()
             }
             PAIR -> {
                 val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString().orEmpty()
                 val input = parsePairingReply(reply, LocalAdb.state.value.pairingPort)
-                if (input == null) LocalAdb.invalidReply()
+                if (input == null) LocalAdb.invalidReply(this)
                 else LocalAdb.pair(this, input.code, input.port) { success -> if (success) stopSelf() }
             }
             else -> LocalAdb.discoverPairing(this)

@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 internal data class LocalAdbState(
     val busy: Boolean = false,
     val pairingPort: Int? = null,
-    val message: String = "未接続",
+    val message: String = "",
     val errorType: String = "",
     val paired: Boolean = false,
     val complete: Boolean = false,
@@ -70,19 +70,19 @@ internal object LocalAdb {
                     org.conscrypt.Conscrypt.checkAvailability()
                     identityReady = true
                 } catch (e: Exception) {
-                    initializationFailed(e)
+                    initializationFailed(context, e)
                 } catch (e: LinkageError) {
-                    initializationFailed(e)
+                    initializationFailed(context, e)
                 }
             }
         }
     }
 
-    private fun initializationFailed(e: Throwable) {
+    private fun initializationFailed(context: Context, e: Throwable) {
         val names = generateSequence(e) { it.cause }.map { it.javaClass.simpleName }.joinToString("/")
         mutable.value = mutable.value.copy(
             errorType = names,
-            message = "ペアリングの準備に失敗しました。アプリを再起動してください",
+            message = IslandLanguage.text(context, R.string.adb_init_failed),
         )
     }
 
@@ -116,7 +116,7 @@ internal object LocalAdb {
     /** Temporary disconnect: stops the bridge and restores the status bar while keeping pairing & keys for easy reconnect. */
     fun disconnectBridge(context: Context) {
         val appContext = context.applicationContext
-        cancel()
+        cancel(appContext)
         setManuallyDisconnected(appContext, true)
         scope.launch {
             operation.withLock {
@@ -124,7 +124,7 @@ internal object LocalAdb {
                 StatusBarControl.restore(appContext)
                 mutable.value = LocalAdbState(
                     paired = isPaired(appContext),
-                    message = "一時的に切断しました（再接続できます）",
+                    message = IslandLanguage.text(appContext, R.string.adb_disconnected_temporarily),
                 )
             }
         }
@@ -140,7 +140,7 @@ internal object LocalAdb {
         autoConnectJob = null
         setAutoEnableWirelessEnabled(appContext, false)
         setManuallyDisconnected(appContext, false)
-        mutable.value = mutable.value.copy(busy = true, message = "ADB連携を完全に解除中…", errorType = "")
+        mutable.value = mutable.value.copy(busy = true, message = IslandLanguage.text(appContext, R.string.adb_unlinking), errorType = "")
         scope.launch {
             operation.withLock {
                 StatusBarControl.restore(appContext)
@@ -155,9 +155,9 @@ internal object LocalAdb {
                 mutable.value = LocalAdbState(
                     paired = false,
                     message = if (stillHasSecure) {
-                        "鍵を削除しました。ブリッジ未接続のため、WRITE_SECURE_SETTINGSは開発者オプションの「USBデバッグの承認を取り消す」または再接続後に取り消せます"
+                        IslandLanguage.text(appContext, R.string.adb_unlinked_revoke_manually)
                     } else {
-                        "ADB連携と認証鍵・権限をすべて解除しました"
+                        IslandLanguage.text(appContext, R.string.adb_unlinked_complete)
                     },
                 )
             }
@@ -194,9 +194,10 @@ internal object LocalAdb {
 
     fun discoverPairing(context: Context) {
         if (pairingDiscovery != null) return
+        val appContext = context.applicationContext
         mutable.value = LocalAdbState(
             paired = isPaired(context),
-            message = "設定で「ペア設定コードによるデバイスのペア設定」を開いてください",
+            message = IslandLanguage.text(appContext, R.string.adb_open_pairing_screen),
         )
         pairingDiscovery = LocalAdbDiscovery(
             context,
@@ -204,14 +205,14 @@ internal object LocalAdb {
             found = { port ->
                 mutable.value = mutable.value.copy(
                     pairingPort = port,
-                    message = "ポート $port を検出しました。6桁のコードを入力してください",
+                    message = IslandLanguage.text(appContext, R.string.adb_port_detected, port),
                     errorType = "",
                 )
             },
             failed = { error ->
                 mutable.value = mutable.value.copy(
                     errorType = "NSD:$error",
-                    message = "設定に表示されたポートと6桁のコードを入力してください",
+                    message = IslandLanguage.text(appContext, R.string.adb_enter_port_and_code),
                 )
             },
         )
@@ -222,31 +223,31 @@ internal object LocalAdb {
         pairingDiscovery = null
     }
 
-    fun invalidReply() {
-        mutable.value = mutable.value.copy(message = "「37123 012345」のようにポートと6桁のコードを入力してください")
+    fun invalidReply(context: Context) {
+        mutable.value = mutable.value.copy(message = IslandLanguage.text(context, R.string.adb_invalid_reply))
     }
 
-    fun cancel() {
+    fun cancel(context: Context) {
         activeJob?.cancel()
         activeJob = null
-        mutable.value = mutable.value.copy(busy = false, message = "中止しました")
+        mutable.value = mutable.value.copy(busy = false, message = IslandLanguage.text(context, R.string.adb_aborted))
         scope.launch { runCatching { manager?.disconnect() } }
     }
 
     fun pair(context: Context, code: String, explicitPort: Int? = null, finished: (Boolean) -> Unit = {}) {
         val port = explicitPort ?: mutable.value.pairingPort
         if (!code.matches(Regex("[0-9]{6}")) || port !in 1..65535) {
-            mutable.value = mutable.value.copy(message = "6桁のコードとペア設定用ポートを確認してください")
+            mutable.value = mutable.value.copy(message = IslandLanguage.text(context, R.string.adb_check_code_and_port))
             finished(false)
             return
         }
-        runOperation(context, "ペアリング中…", finished) {
+        runOperation(context, IslandLanguage.text(context, R.string.adb_pairing), finished) {
             setManuallyDisconnected(context, false)
-            check(manager(context).pair("127.0.0.1", port!!, code)) { "コードを確認してやり直してください" }
+            check(manager(context).pair("127.0.0.1", port!!, code)) { IslandLanguage.text(context, R.string.adb_pair_failed_retry) }
             currentCoroutineContext().ensureActive()
             setPaired(context, true)
             stopDiscovery()
-            mutable.value = mutable.value.copy(paired = true, message = "ペアリング完了。連携を開始中…")
+            mutable.value = mutable.value.copy(paired = true, message = IslandLanguage.text(context, R.string.adb_paired_starting))
             startBridge(context, null)
         }
     }
@@ -256,7 +257,10 @@ internal object LocalAdb {
         mutable.value = mutable.value.copy(paired = isPaired(context))
         enableWirelessDebuggingIfPermitted(context)
         val waitingForWireless = wirelessEnabled(context) == false
-        val initialMessage = if (waitingForWireless) "設定でワイヤレス デバッグをオンにしてください" else "端末内ADBに接続中…"
+        val initialMessage = IslandLanguage.text(
+            context,
+            if (waitingForWireless) R.string.adb_enable_wireless_in_settings else R.string.adb_connecting,
+        )
         runOperation(context, initialMessage) {
             startBridge(context, port, if (waitingForWireless) 45000 else 12000)
         }
@@ -278,20 +282,20 @@ internal object LocalAdb {
             if (!wasWirelessOn) delay(700)
             operation.withLock {
                 if (StatusBarControl.hasStatusBarSyncBridge) return@withLock
-                mutable.value = mutable.value.copy(busy = true, paired = true, message = "自動接続中…", errorType = "", complete = false)
+                mutable.value = mutable.value.copy(busy = true, paired = true, message = IslandLanguage.text(appContext, R.string.adb_auto_connecting), errorType = "", complete = false)
                 try {
                     startBridge(appContext, null, 12000)
-                    mutable.value = mutable.value.copy(busy = false, pairingPort = null, message = "連携中", complete = true)
+                    mutable.value = mutable.value.copy(busy = false, pairingPort = null, message = IslandLanguage.text(appContext, R.string.connected), complete = true)
                 } catch (e: CancellationException) {
                     mutable.value = mutable.value.copy(busy = false)
                     throw e
                 } catch (_: AdbPairingRequiredException) {
                     setPaired(appContext, false)
-                    mutable.value = mutable.value.copy(busy = false, errorType = "AdbPairingRequiredException", message = "再ペアリングが必要です")
+                    mutable.value = mutable.value.copy(busy = false, errorType = "AdbPairingRequiredException", message = IslandLanguage.text(appContext, R.string.adb_repair_required))
                 } catch (_: Exception) {
-                    mutable.value = mutable.value.copy(busy = false, errorType = "", message = "未接続")
+                    mutable.value = mutable.value.copy(busy = false, errorType = "", message = "")
                 } catch (e: LinkageError) {
-                    initializationFailed(e)
+                    initializationFailed(appContext, e)
                     mutable.value = mutable.value.copy(busy = false)
                 } finally {
                     runCatching { manager?.disconnect() }
@@ -307,36 +311,40 @@ internal object LocalAdb {
         block: suspend () -> Unit,
     ) {
         if (mutable.value.busy) return
+        val appContext = context.applicationContext
         mutable.value = mutable.value.copy(busy = true, message = message, errorType = "", complete = false)
         activeJob = scope.launch {
             operation.withLock {
                 val success = try {
                     block()
-                    mutable.value = mutable.value.copy(busy = false, pairingPort = null, message = "連携中", complete = true)
+                    mutable.value = mutable.value.copy(busy = false, pairingPort = null, message = IslandLanguage.text(appContext, R.string.connected), complete = true)
                     true
                 } catch (_: TimeoutCancellationException) {
                     mutable.value = mutable.value.copy(
                         busy = false,
                         errorType = "AdbTimeout",
-                        message = "接続がタイムアウトしました。ワイヤレス デバッグとポートを確認してください",
+                        message = IslandLanguage.text(appContext, R.string.adb_timeout),
                     )
                     false
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e is AdbPairingRequiredException) setPaired(context, false)
+                    if (e is AdbPairingRequiredException) setPaired(appContext, false)
                     mutable.value = mutable.value.copy(
                         busy = false,
                         errorType = generateSequence<Throwable>(e) { it.cause }.map { it.javaClass.simpleName }.joinToString("/"),
                         message = when (e) {
-                            is ConnectException -> "ワイヤレス デバッグをオンにして接続用ポートを確認してください"
-                            is AdbPairingRequiredException -> "先にペアリングしてください"
-                            else -> if (mutable.value.paired) "接続できませんでした。ポート指定や再ペアリングをお試しください" else "ペアリングできませんでした。新しいコードを確認してください"
+                            is ConnectException -> IslandLanguage.text(appContext, R.string.adb_connect_check_port)
+                            is AdbPairingRequiredException -> IslandLanguage.text(appContext, R.string.adb_pair_first)
+                            else -> IslandLanguage.text(
+                                appContext,
+                                if (mutable.value.paired) R.string.adb_connect_failed else R.string.adb_pair_failed_new_code,
+                            )
                         },
                     )
                     false
                 } catch (e: LinkageError) {
-                    initializationFailed(e)
+                    initializationFailed(appContext, e)
                     mutable.value = mutable.value.copy(busy = false)
                     false
                 } finally {
@@ -356,7 +364,10 @@ internal object LocalAdb {
                 port
             } else {
                 mutable.value = mutable.value.copy(
-                    message = if (discoveryTimeout > 12000) "設定でワイヤレス デバッグをオンにしてください" else "接続先を検出中…",
+                    message = IslandLanguage.text(
+                        context,
+                        if (discoveryTimeout > 12000) R.string.adb_enable_wireless_in_settings else R.string.adb_discovering,
+                    ),
                 )
                 val detected = CompletableDeferred<Int>()
                 val discovery = LocalAdbDiscovery(context, pairing = false, found = { detected.complete(it) })
@@ -366,14 +377,14 @@ internal object LocalAdb {
                     discovery.close()
                 }
             }
-            mutable.value = mutable.value.copy(message = "端末内ADBを認証中…")
+            mutable.value = mutable.value.copy(message = IslandLanguage.text(context, R.string.adb_authenticating))
             withTimeout(15000) { runInterruptible { check(connection.connect("127.0.0.1", targetPort)) } }
         }
         currentCoroutineContext().ensureActive()
-        mutable.value = mutable.value.copy(message = "ADBを確認中…")
+        mutable.value = mutable.value.copy(message = IslandLanguage.text(context, R.string.adb_verifying))
         check(shell(connection, "id -u").trim() == "2000") { "同じ端末のADBではありません" }
         if (!StatusBarControl.hasStatusBarSyncBridge) {
-            mutable.value = mutable.value.copy(message = "ブリッジを起動中…")
+            mutable.value = mutable.value.copy(message = IslandLanguage.text(context, R.string.adb_starting_bridge))
             val uid = Process.myUid()
             val processes = shell(
                 connection,

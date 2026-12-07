@@ -28,6 +28,7 @@ object Symbols {
     val GraphicEq: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_graphic_eq)
     val Headphones: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_headphones)
     val Info: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_info)
+    val Language: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_language)
     val Layers: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_layers)
     val LibraryMusic: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_library_music)
     val MusicNote: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_music_note)

@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
@@ -61,6 +63,8 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontWeight
@@ -106,7 +110,7 @@ private val CompactClockStyle = IslandTypography.titleSmall.copy(
     fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum",
 )
 private val NavigationState.compactReading: String
-    get() = compactPrimary.ifBlank { compactSecondary.ifBlank { "経路" } }
+    get() = compactPrimary.ifBlank { compactSecondary }
 private val NavigationState.compactDetail: String
     get() = if (compactPrimary.isNotBlank()) compactSecondary else ""
 
@@ -318,6 +322,29 @@ internal fun compactFeaturePair(
         frame(0f, joinedWidth, attachmentWidth).copy(contentPlacement = CompactContentPlacement.Right)
     } else best
 }
+
+internal fun compactMainOnLeft(
+    feature: IslandFeature?,
+    companion: IslandFeature,
+    sides: Pair<IslandFeature, IslandFeature>?,
+): Boolean = when {
+    sides?.first == feature && sides?.second == companion -> true
+    sides?.second == feature && sides?.first == companion -> false
+    feature == IslandFeature.Charging && sides?.first == companion -> false
+    feature == IslandFeature.Charging && sides?.second == companion -> true
+    feature == IslandFeature.Music -> true
+    companion == IslandFeature.Music -> false
+    else -> feature == IslandFeature.Call
+}
+
+internal fun preserveChargingCompanionSlot(
+    primary: IslandFeature?,
+    companion: IslandFeature?,
+    previousCompanion: IslandFeature?,
+): Pair<IslandFeature, IslandFeature>? =
+    if (previousCompanion != null && primary == previousCompanion && companion != null) {
+        companion to previousCompanion
+    } else null
 
 internal class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
     private val registry = LifecycleRegistry(this)
@@ -594,7 +621,19 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             view.requestedFrameRate = params.preferredRefreshRate
             inputView.requestedFrameRate = params.preferredRefreshRate
         }
-        view.setContent { IslandContent() }
+        val localizedContext = IslandLanguage.localizedContext(context)
+        view.setContent {
+            if (localizedContext === context) {
+                IslandContent()
+            } else {
+                CompositionLocalProvider(
+                    LocalContext provides localizedContext,
+                    LocalConfiguration provides localizedContext.resources.configuration,
+                ) {
+                    IslandContent()
+                }
+            }
+        }
         view.setOnApplyWindowInsetsListener { _, insets ->
             val actual = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.windowInsets.displayCutout else insets.displayCutout
             val topCutout = actual?.boundingRectTop?.takeUnless { it.isEmpty }
@@ -724,9 +763,13 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 2f * CompactCompanionPaddingDp + CompactCompanionContentGapDp,
         )
         val readingWidth = when (feature) {
-            IslandFeature.Navigation -> compactTextWidth(state.navigation.compactReading, CompactNavPrimaryStyle)
+            IslandFeature.Navigation -> {
+                val nav = state.navigation
+                val text = if (nav.demo) nav.compactReading else localizeNavigationText(context, nav.compactReading, compact = true)
+                compactTextWidth(text.ifBlank { IslandLanguage.text(context, R.string.route) }, CompactNavPrimaryStyle)
+            }
             IslandFeature.Call -> state.call?.let {
-                compactTextWidth(it.reading(android.os.SystemClock.elapsedRealtime(), secondary = true), CompactNavPrimaryStyle)
+                compactTextWidth(it.localizedReading(context, android.os.SystemClock.elapsedRealtime(), secondary = true), CompactNavPrimaryStyle)
                     .coerceAtMost(68f)
             } ?: 0f
             else -> compactClockReadingWidth(clock(feature), CompactClockStyle)
@@ -785,8 +828,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
             IslandFeature.Navigation -> {
                 val nav = s.navigation
-                val detail = nav.compactDetail
-                val main = compactTextWidth(nav.compactReading, if (detail.isBlank()) CompactNavSingleStyle else CompactNavPrimaryStyle)
+                val detail = if (nav.demo) nav.compactDetail else localizeNavigationText(context, nav.compactDetail, compact = true)
+                val primaryText = if (nav.demo) nav.compactReading else localizeNavigationText(context, nav.compactReading, compact = true)
+                val main = compactTextWidth(primaryText.ifBlank { IslandLanguage.text(context, R.string.route) }, if (detail.isBlank()) CompactNavSingleStyle else CompactNavPrimaryStyle)
                 val second = compactTextWidth(detail, CompactNavSecondaryStyle)
                 navigationIconWidthDp(nav, height) + padding to max(main, second) + padding
             }
@@ -798,10 +842,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 val now = android.os.SystemClock.elapsedRealtime()
                 val reading = when {
                     call == null -> ""
-                    includeCallEnd -> call.reading(now)
-                    call.phase == CallPhase.Ended -> call.duration(now) ?: CallPhase.Ongoing.label
-                    call.phase == CallPhase.RingingEnded -> call.caller.ifBlank { CallPhase.Ringing.label }
-                    else -> call.reading(now)
+                    includeCallEnd -> call.localizedReading(context, now)
+                    call.phase == CallPhase.Ended -> call.duration(now) ?: IslandLanguage.text(context, CallPhase.Ongoing.labelRes)
+                    call.phase == CallPhase.RingingEnded -> call.caller.ifBlank { IslandLanguage.text(context, CallPhase.Ringing.labelRes) }
+                    else -> call.localizedReading(context, now)
                 }
                 callCompactIconSizeDp(height) + padding to compactTextWidth(reading, CompactClockStyle).coerceAtMost(108f) + padding
             }
@@ -829,14 +873,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val companion = if (includeCompanion) companionFeature() else null
         if (companion != null) {
             val rowInset = if (cameraWidth > 0f) min(68f, screen * 0.20f) else CompactScreenInsetDp
-            val sides = compactPairSides
-            val mainOnLeft = when {
-                sides?.first == feature && sides?.second == companion -> true
-                sides?.second == feature && sides?.first == companion -> false
-                feature == IslandFeature.Music -> true
-                companion == IslandFeature.Music -> false
-                else -> feature == IslandFeature.Call
-            }
+            val mainOnLeft = compactMainOnLeft(feature, companion, compactPairSides)
             val preferredSide = if (mainOnLeft) CompactContentPlacement.Left else CompactContentPlacement.Right
             val widths = listOf(companionContentWidth(companion), companionIconOnlyWidth()).distinct()
             val camera = compactCutout()
@@ -1262,6 +1299,20 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val previousFeatures = state.activeFeatures()
         val previousPrimary = primary()
         val previousCompanion = companionFeature()
+        val previousCompanionPlacement = if (!expanded) {
+            companionSlot(drawnWidth, drawnHeight, drawnCenter)?.let { slot ->
+                IslandPlacement(
+                    slot.feature,
+                    Rect(
+                        slot.bounds.left.toFloat(),
+                        slot.bounds.top.toFloat(),
+                        slot.bounds.right.toFloat(),
+                        slot.bounds.bottom.toFloat(),
+                    ),
+                    0f,
+                )
+            }
+        } else null
         val callNeighbor = placedCallNeighbor
         if (display.preview == null) preferredPreview = null
         audioLevels = display.levels
@@ -1315,6 +1366,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 return
             }
         }
+        if (wasCharging && !nextFeatures.charging && !expanded) {
+            preserveChargingCompanionSlot(primary(), companionFeature(), previousCompanion)?.let { (returning, kept) ->
+                selectedFeatures = SelectedFeatures(returning, kept)
+            }
+        }
         if (previousCall?.endedAtMs != null && state.call == null && previousCall.demo == (state.preview != null) && shown && attached) {
             val survivor = primary()
             val nextCompanion = companionFeature()
@@ -1355,7 +1411,14 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         if (shown && attached) {
             val (width, height, center) = Triple(targetWidth(), targetHeight(), targetCenter())
             if (previousGeometry != Triple(width, height, center) || previousFeatures != nextFeatures) {
-                animateSize(width, height, drawnWidth, drawnHeight, opening = width > previousGeometry.first || height > previousGeometry.second)
+                val chargeStart = if (nextFeatures.charging && !wasCharging && !expanded &&
+                    previousPrimary != null && previousPrimary == companionFeature()
+                ) previousCompanionPlacement else null
+                animateSize(
+                    width, height, drawnWidth, drawnHeight,
+                    opening = width > previousGeometry.first || height > previousGeometry.second,
+                    from = chargeStart,
+                )
             }
         }
     }
@@ -1393,7 +1456,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         if (!call.supports(control)) return
         if (!call.demo) {
             if (!MusicListener.controlCall(call, control)) {
-                IslandBus.update { it.copy(message = "通話の操作ができませんでした。") }
+                IslandBus.update { it.copy(message = IslandLanguage.text(context, R.string.call_control_failed)) }
             } else if (control == CallControl.Open) collapse("callSource")
             return
         }
@@ -1451,7 +1514,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             if (Build.VERSION.SDK_INT >= 33) context.startIntentSender(context.packageManager.getLaunchIntentSenderForPackage(source), null, Intent.FLAG_ACTIVITY_NEW_TASK, Intent.FLAG_ACTIVITY_NEW_TASK, 0)
             else checkNotNull(context.packageManager.getLaunchIntentForPackage(source)).let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }.isSuccess
-        if (!opened && runCatching { checkNotNull(controller?.sessionActivity).send() }.isFailure) IslandBus.update { it.copy(message = "再生元のアプリを開けませんでした。") }
+        if (!opened && runCatching { checkNotNull(controller?.sessionActivity).send() }.isFailure) IslandBus.update { it.copy(message = IslandLanguage.text(context, R.string.open_source_failed)) }
     }
     private fun activeAudioPackage(): String {
         val controller = if (state.local) null else MusicListener.current
@@ -1468,8 +1531,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private fun activeOutputDevices(): List<AudioOutputRoute> {
         val sample = state.preview?.music ?: return outputDevices
         return listOf(
-            AudioOutputRoute(IslandPreview.Music.Speaker, "この端末", 2, sample.outputId == IslandPreview.Music.Speaker, true),
-            AudioOutputRoute(IslandPreview.Music.Headphones, "Bluetooth（デモ）", 8, sample.outputId == IslandPreview.Music.Headphones, true),
+            AudioOutputRoute(IslandPreview.Music.Speaker, IslandLanguage.text(context, R.string.this_device), 2, sample.outputId == IslandPreview.Music.Speaker, true),
+            AudioOutputRoute(IslandPreview.Music.Headphones, IslandLanguage.text(context, R.string.bluetooth_demo), 8, sample.outputId == IslandPreview.Music.Headphones, true),
         )
     }
 
@@ -1526,7 +1589,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         if (!openedPanel && runCatching {
                 context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.isFailure) {
-            IslandBus.update { it.copy(message = "オーディオ出力の切り替え画面を開けませんでした。") }
+            IslandBus.update { it.copy(message = IslandLanguage.text(context, R.string.open_audio_output_failed)) }
         }
     }
 
@@ -2177,7 +2240,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     val companionFrame = mainFrame.detachedCompanionFrame()
                     val badgeFeature = if (companionFrame != null) null
                         else opening?.badge?.feature ?: upperFeature.takeIf { pairedOther != null }
-                    val label = "${upperFeature.label}の詳細を表示"
+                    val label = stringResource(R.string.show_feature_details, stringResource(upperFeature.labelRes))
                     fun switchToUpper() {
                         if (expanded) stackedCompanion()?.let { openFeature(it, "stackedCompanion") }
                     }
@@ -2495,6 +2558,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
         }
         val shape = CircleShape
+        val featureLabel = stringResource(feature.labelRes)
+        val expandFeatureLabel = stringResource(R.string.expand_feature, featureLabel)
         Box(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { coordinates ->
@@ -2524,10 +2589,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     }
                 }
                 .then(badgeMotion).clip(shape).background(Color.Black)
-                .clickable(enabled = !charging, onClickLabel = "${feature.label}を展開") {
+                .clickable(enabled = !charging, onClickLabel = expandFeatureLabel) {
                     openFeature(feature, "companion")
                 }
-                .semantics { contentDescription = feature.label },
+                .semantics { contentDescription = featureLabel },
             contentAlignment = Alignment.Center,
         ) {
             val parentScale = LocalCameraLayerScale.current
@@ -2580,8 +2645,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             CompactMapPinIcon(nav, Modifier.size(icon))
                         }
                         if (showReading) {
+                            val navText = if (nav.demo) nav.compactReading else localizeNavigationText(LocalContext.current, nav.compactReading, compact = true)
                             Text(
-                                nav.compactReading, style = CompactNavPrimaryStyle, color = Color.White,
+                                navText.ifBlank { stringResource(R.string.route) }, style = CompactNavPrimaryStyle, color = Color.White,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -2640,6 +2706,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val reduced = prefs.getBoolean("reduce", false)
         val placement = (frame ?: compactFrame()).contentPlacement
         val screenLeft = frame?.let { px(it.left) }
+        val detailsLabel = stringResource(R.string.open_details)
+        val trackDescription = stringResource(R.string.track_details_description, state.title)
         fun openDetails(): Boolean {
             if (feature != null) openFeature(feature, "accessibility") else expand(true)
             return true
@@ -2648,12 +2716,22 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 IslandFeature.Charging -> CompactChargingBanner(state.chargingBanner ?: return, state.batteryLevel, height, inset, reduced, placement)
                 IslandFeature.Navigation -> {
                     val nav = state.navigation
+                    val localCtx = LocalContext.current
+                    val dirLabel = nav.maneuver.directionLabelRes?.let { stringResource(it) }
+                    val navSummary = listOfNotNull(
+                        dirLabel,
+                        nav.routeBadge?.label,
+                        if (nav.demo) nav.compactText else localizeNavigationText(localCtx, nav.compactText, compact = true),
+                        if (nav.demo) nav.headline else localizeNavigationText(localCtx, nav.headline),
+                    ).filter { it.isNotBlank() }.distinct().joinToString(" ")
+                    val navDescription = stringResource(R.string.track_details_description, navSummary.ifBlank { stringResource(R.string.route) })
                     CompactNavRow(nav, height, inset, placement, screenLeft, motion,
-                        modifier = Modifier.semantics { contentDescription = nav.compactDescription; onClick("詳細を表示", ::openDetails) })
+                        modifier = Modifier.semantics { contentDescription = navDescription; onClick(detailsLabel, ::openDetails) })
                 }
                 IslandFeature.Timer, IslandFeature.Stopwatch -> clock(feature)?.let { current ->
+                    val clockLabel = stringResource(current.kind.labelRes)
                     CompactEdgeSlots(
-                        Modifier.semantics { contentDescription = current.kind.label; onClick("詳細を表示", ::openDetails) },
+                        Modifier.semantics { contentDescription = clockLabel; onClick(detailsLabel, ::openDetails) },
                         inset,
                         contentPlacement = placement,
                         screenLeft = screenLeft,
@@ -2663,10 +2741,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 }
                 IslandFeature.Call -> state.call?.let { call ->
                     val motionReduced = reduced || !ValueAnimator.areAnimatorsEnabled()
+                    val callPhaseLabel = stringResource(call.phase.labelRes)
                     CompactEdgeSlots(
                         Modifier.semantics {
-                            contentDescription = call.phase.label
-                            onClick("詳細を表示", ::openDetails)
+                            contentDescription = callPhaseLabel
+                            onClick(detailsLabel, ::openDetails)
                         },
                         inset,
                         contentPlacement = placement,
@@ -2677,7 +2756,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 }
                 else -> {
                     CompactEdgeSlots(
-                        Modifier.semantics { contentDescription = "${state.title}。タップして詳細を表示"; onClick("詳細を表示", ::openDetails) },
+                        Modifier.semantics { contentDescription = trackDescription; onClick(detailsLabel, ::openDetails) },
                         padding = musicEdgePadding(height),
                         contentPlacement = placement,
                         screenLeft = screenLeft,
@@ -2698,12 +2777,13 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         contentPlacement: CompactContentPlacement,
     ) {
         val showPower = banner.showWatts && banner.watts != null
+        val description = stringResource(R.string.charging_description, banner.text(batteryLevel, showPower))
         val animate = !reduced && ValueAnimator.areAnimatorsEnabled()
         val motionScheme = MaterialTheme.motionScheme
         val spatial = motionScheme.fastSpatialSpec<IntOffset>()
         val effects = motionScheme.fastEffectsSpec<Float>()
         CompactEdgeSlots(
-            modifier = Modifier.clearAndSetSemantics { contentDescription = "充電 ${banner.text(batteryLevel, showPower)}" },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             padding = inset,
             contentPlacement = contentPlacement,
             leading = { ChargingIcon(chargingIconSizeDp(height), banner.startedAtNanos, showPower, animate) },
@@ -2877,8 +2957,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     }
 
     @Composable private fun CompactNavMetrics(nav: NavigationState) {
-        val primary = nav.compactReading
-        val secondary = nav.compactDetail
+        val localCtx = LocalContext.current
+        val primary = (if (nav.demo) nav.compactReading else localizeNavigationText(localCtx, nav.compactReading, compact = true))
+            .ifBlank { stringResource(R.string.route) }
+        val secondary = if (nav.demo) nav.compactDetail else localizeNavigationText(localCtx, nav.compactDetail, compact = true)
         if (secondary.isNotBlank()) {
             Column(
                 horizontalAlignment = Alignment.End,
@@ -3055,28 +3137,13 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         TransportModeGlyph(
             mode = nav.transportMode,
             modifier = modifier,
-            ink = NavigationAccent,
+            ink = navigationModeAccent(nav),
             cutout = Color.Black,
         )
     }
-    @Composable private fun NavigationProgressCircle(nav: NavigationState, modifier: Modifier) {
-        Box(
-            modifier
-                .clip(CircleShape)
-                .background(NavigationAccent),
-            contentAlignment = Alignment.Center,
-        ) {
-            TransportModeGlyph(
-                mode = nav.transportMode,
-                modifier = Modifier.fillMaxSize(0.62f),
-                ink = Color.Black,
-                cutout = NavigationAccent,
-            )
-        }
-    }
     @Composable
     private fun DrivingDistanceReadouts(distances: DrivingDistances) {
-        val items = listOf("次の案内まで" to distances.next, "目的地まで" to distances.destination)
+        val items = listOf(stringResource(R.string.until_next_instruction) to distances.next, stringResource(R.string.until_destination) to distances.destination)
             .filter { (_, value) -> value.isNotBlank() }
         if (items.isEmpty()) return
         Column(
@@ -3130,212 +3197,37 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             label = "navSmoothProgress",
         )
 
-        @Composable
-        fun TimeEndpointLabel(raw: String, alignEnd: Boolean = false) {
-            val parts = raw.trim().split(' ')
-            val timePart = parts.firstOrNull().orEmpty()
-            val suffixPart = parts.drop(1).joinToString(" ")
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(3.dp, if (alignEnd) Alignment.End else Alignment.Start),
-            ) {
-                Text(
-                    timePart,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                )
-                if (suffixPart.isNotBlank()) {
-                    Text(
-                        suffixPart,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = Color(0xFFA8A8A8),
-                        modifier = Modifier.padding(bottom = 1.dp),
-                        maxLines = 1,
-                    )
+        ExpressiveExpandedNavigationContent(
+            nav = nav,
+            smoothProgress = smoothProgress,
+            waveAmp = waveAmp,
+            reduced = reduced,
+            topInsetDp = expandedReadoutInset(NavigationReadoutInsetDp, stacked),
+            anchors = anchors,
+            backgroundBrush = islandGradient(Color(0xFF171717)),
+            statusHeader = { ExpandedStatusHeader() },
+            directionIcon = { maneuver, tint, mod -> NavigationDirectionIcon(maneuver, tint, mod) },
+            modeGlyph = { mode, mod, ink, cutout -> TransportModeGlyph(mode, mod, ink, cutout) },
+            drivingDistances = { distances -> DrivingDistanceReadouts(distances) },
+            overflowText = { text, style, color -> OverflowText(text, style, color, reduced) },
+            onOpenMaps = {
+                collapse("openMap")
+                if (!NavigationIntentHolder.open(context, nav.packageName)) {
+                    IslandBus.update { it.copy(message = IslandLanguage.text(context, R.string.open_maps_failed)) }
                 }
-            }
-        }
-
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(islandGradient(Color(0xFF171717)))) {
-            ExpandedStatusHeader()
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = expandedReadoutInset(NavigationReadoutInsetDp, stacked).dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !nav.demo, onClickLabel = "マップを開く") {
-                            collapse("openMap")
-                            if (!NavigationIntentHolder.open(context, nav.packageName)) {
-                                IslandBus.update { it.copy(message = "マップアプリを開けませんでした。") }
-                            }
-                        },
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            nav.headline.ifBlank { nav.compactText },
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false).then(anchors?.trailingModifier ?: Modifier),
-                        )
-                        if (nav.transportMode == NavigationTransportMode.Car) {
-                            DrivingDistanceReadouts(nav.drivingDistances)
-                        } else if (nav.secondaryMetric.isNotBlank()) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                nav.secondaryMetric,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Normal,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = Color(0xFFB5B5B5),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    val direction = nav.maneuver.directionLabel
-                    val route = nav.routeBadge
-                    val place = nav.placeName.ifBlank { direction.orEmpty() }
-                    val routeReadout = if (route != null && !place.contains(route.label)) {
-                        listOf(route.label, place).filter(String::isNotBlank).joinToString(" · ")
-                    } else place
-                    if (routeReadout.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            if (direction != null) {
-                                NavigationDirectionIcon(nav.maneuver, NavigationAccent, Modifier.size(16.dp)
-                                    .semantics { contentDescription = direction })
-                            } else if (route?.code.isNullOrBlank()) {
-                                CompactMapPinIcon(nav, Modifier.size(16.dp))
-                            }
-                            if (route != null && route.code.isNotBlank()) {
-                                NavigationRouteMark(route, if (route.kind == NavigationRouteKind.Rail) 42f else 48f, expanded = true)
-                            }
-                            OverflowText(
-                                routeReadout,
-                                MaterialTheme.typography.bodyLarge,
-                                Color(0xFFD4D4D4),
-                                reduced,
-                            )
-                        }
+            },
+            onStop = {
+                if (nav.demo) {
+                    IslandBus.update { it.copy(preview = it.preview?.copy(navigation = null)?.activeOrNull()) }
+                    collapse("exitNavDemo")
+                } else {
+                    collapse("exitNav")
+                    if (!NavigationIntentHolder.exit(context)) {
+                        NavigationIntentHolder.open(context, nav.packageName)
                     }
                 }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier.fillMaxWidth().height(32.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        val badgeSize = 30.dp
-                        val travel = (maxWidth - badgeSize).coerceAtLeast(0.dp)
-                        LinearWavyProgressIndicator(
-                            progress = { smoothProgress },
-                            amplitude = { waveAmp },
-                            color = NavigationAccent,
-                            trackColor = Color(0xFF333333),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 15.dp)
-                                .height(10.dp)
-                                .align(Alignment.Center),
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 10.dp)
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(NavigationAccent),
-                        )
-                        NavigationProgressCircle(
-                            nav = nav,
-                            modifier = Modifier
-                                .offset(x = travel * smoothProgress)
-                                .size(badgeSize)
-                                .then(anchors?.leadingModifier ?: Modifier),
-                        )
-                    }
-                    val hasDep = nav.departureTime.isNotBlank()
-                    val hasArr = nav.arrivalTime.isNotBlank()
-                    if (hasDep || hasArr) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (hasDep) {
-                                TimeEndpointLabel(nav.departureTime, alignEnd = false)
-                            } else {
-                                Spacer(Modifier.width(1.dp))
-                            }
-                            if (hasDep && hasArr) {
-                                Text(
-                                    "→",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF707070),
-                                )
-                            }
-                            if (hasArr) {
-                                TimeEndpointLabel(nav.arrivalTime, alignEnd = true)
-                            }
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        if (nav.demo) {
-                             IslandBus.update { it.copy(preview = it.preview?.copy(navigation = null)?.activeOrNull()) }
-                            collapse("exitNavDemo")
-                        } else {
-                            collapse("exitNav")
-                            if (!NavigationIntentHolder.exit(context)) {
-                                NavigationIntentHolder.open(context, nav.packageName)
-                            }
-                        }
-                    },
-                    shapes = ButtonDefaults.shapes(
-                        shape = RoundedCornerShape(21.dp),
-                        pressedShape = RoundedCornerShape(12.dp),
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF282828),
-                        contentColor = Color(0xFFF2F2F2),
-                    ),
-                    contentPadding = PaddingValues(vertical = 10.dp),
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
-                ) {
-                    Text(
-                         if (nav.demo) "表示テストを終了" else "経路案内を終了",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                    )
-                }
-            }
-        }
+            },
+        )
     }
 
     @Composable private fun Expanded(
@@ -3348,6 +3240,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         sharedSpinAngle: State<Float>,
         anchors: IslandDetailAnchors? = null,
     ) {
+        val positionDescription = stringResource(R.string.playback_position)
         val horizontalPadding = 16.dp
         val topInset = expandedReadoutInset(MusicReadoutInsetDp, stacked)
         val reduced = prefs.getBoolean("reduce", false)
@@ -3356,11 +3249,14 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         ExpandedStatusHeader()
         Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = state.preview?.music == null, onClickLabel = "再生元のアプリを開く", onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OverflowText(state.title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), colors.onSurface, reduced)
-                    OverflowText(state.composer.ifBlank { state.artist }, MaterialTheme.typography.bodySmall, colors.onSurfaceVariant, reduced)
+                    val displayTitle = state.title.ifBlank { stringResource(R.string.no_track_playing) }
+                    val displaySubtitle = if (state.preview?.music != null) state.artist
+                        else state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
+                    OverflowText(displayTitle, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), colors.onSurface, reduced)
+                    OverflowText(displaySubtitle, MaterialTheme.typography.bodySmall, colors.onSurfaceVariant, reduced)
                 }
                 }
                 Spectrum(Modifier.width(50.dp).height(42.dp).then(anchors?.trailingModifier ?: Modifier), spectrumStart, spectrumEnd)
@@ -3377,7 +3273,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                         contentColor = btFg,
                     ),
                 ) {
-                    Icon(Symbols.Bluetooth, "出力先を切り替え", Modifier.size(20.dp))
+                    Icon(Symbols.Bluetooth, stringResource(R.string.change_audio_output), Modifier.size(20.dp))
                 }
             }
             var seeking by remember { mutableStateOf(false) }
@@ -3388,7 +3284,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             Slider(value = if (seeking) seekValue else fraction, onValueChange = { seeking = true; seekValue = it }, onValueChangeFinished = {
                 seekTo((state.duration * seekValue).toLong())
                 seeking = false
-            }, enabled = state.canSeek && state.duration > 0, modifier = Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "再生位置" })
+            }, enabled = state.canSeek && state.duration > 0, modifier = Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = positionDescription })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(time(displayedPosition), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 Text(if (state.duration > 0) "−${time((state.duration - displayedPosition).coerceAtLeast(0))}" else "", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
@@ -3397,11 +3293,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             val playSmoothCurve = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
             val radius by animateDpAsState(if (state.playing) 10.dp else 28.dp, if (reduced) snap() else tween(240, easing = playSmoothCurve), label = "playShape")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (roomy) 8.dp else 1.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { action(IslandService.BACK_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Replay10, "10秒戻す", Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
-                FilledTonalIconButton(onClick = { action(IslandService.PREVIOUS) }, enabled = state.canSkipPrevious, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipPrevious, "前の曲", Modifier.size(26.dp)) }
-                FilledIconButton(onClick = { action(IslandService.TOGGLE) }, modifier = Modifier.width(if (roomy) 72.dp else 48.dp).height(56.dp), shape = RoundedCornerShape(radius)) { Icon(if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow, if (state.playing) "一時停止" else "再生", Modifier.size(32.dp)) }
-                FilledTonalIconButton(onClick = { action(IslandService.NEXT) }, enabled = state.canSkipNext, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipNext, "次の曲", Modifier.size(26.dp)) }
-                IconButton(onClick = { action(IslandService.FORWARD_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Forward10, "10秒進める", Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
+                IconButton(onClick = { action(IslandService.BACK_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Replay10, stringResource(R.string.back_ten), Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
+                FilledTonalIconButton(onClick = { action(IslandService.PREVIOUS) }, enabled = state.canSkipPrevious, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(26.dp)) }
+                FilledIconButton(onClick = { action(IslandService.TOGGLE) }, modifier = Modifier.width(if (roomy) 72.dp else 48.dp).height(56.dp), shape = RoundedCornerShape(radius)) { Icon(if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow, if (state.playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(32.dp)) }
+                FilledTonalIconButton(onClick = { action(IslandService.NEXT) }, enabled = state.canSkipNext, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipNext, stringResource(R.string.next_track), Modifier.size(26.dp)) }
+                IconButton(onClick = { action(IslandService.FORWARD_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Forward10, stringResource(R.string.forward_ten), Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
             }
             AnimatedVisibility(
                 visible = showOutputSwitcher,
@@ -3419,7 +3315,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Symbols.Bluetooth, null, Modifier.size(16.dp), tint = colors.primary)
-                Text("オーディオ出力", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface)
+                Text(stringResource(R.string.volume_output), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface)
             }
             val routes = activeOutputDevices()
             if (routes.isEmpty()) {
@@ -3432,7 +3328,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Symbols.Bluetooth, null, Modifier.size(20.dp), tint = colors.primary)
-                        Text(if (loadingOutputs) "オーディオ機器を取得中…" else "システムの音声出力を開く",
+                        Text(if (loadingOutputs) stringResource(R.string.loading_audio_devices) else stringResource(R.string.open_system_audio_output),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     }
                 }
@@ -3467,9 +3363,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             else -> Symbols.Bluetooth
                         }
                         val statusText = when {
-                            device.selected -> "再生中"
-                            device.connected -> "接続済み・タップで切り替え"
-                            else -> "ペアリング済み・タップで接続"
+                            device.selected -> stringResource(R.string.playing)
+                            device.connected -> stringResource(R.string.audio_output_connected)
+                            else -> stringResource(R.string.audio_output_paired)
                         }
                         Surface(
                             onClick = { selectOutputDevice(device) },
@@ -3503,7 +3399,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                                 }
                                 Icon(
                                     if (device.selected) Symbols.CheckCircle else Symbols.ChevronRight,
-                                    if (device.selected) "選択中" else "切り替え",
+                                    if (device.selected) stringResource(R.string.selected) else stringResource(R.string.switch_output),
                                     Modifier.size(if (device.selected) 20.dp else 18.dp),
                                     tint = if (device.selected) colors.primary else colors.onSurfaceVariant,
                                 )
@@ -3530,7 +3426,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     }
     @Composable private fun Spectrum(modifier: Modifier, startColor: State<Color>, endColor: State<Color>) {
         val animator = spectrumMotionState(audioLevels, state.playing, prefs.getBoolean("reduce", false))
-        Box(modifier.semantics { contentDescription = "オーディオスペクトラム。左から低音、中音、高音" }.drawWithCache {
+        val description = stringResource(R.string.audio_spectrum_description)
+        Box(modifier.semantics { contentDescription = description }.drawWithCache {
             val step = size.width / 10f
             val barWidth = step * 0.58f
             val corner = CornerRadius(step / 2)

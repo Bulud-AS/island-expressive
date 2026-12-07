@@ -40,6 +40,11 @@
     "sha256": "f068bdb221bf9203f6ad32b4237873132dabdc6e0436d002933be1752ee5cdcc"
   },
   {
+    "path": "res/drawable/ms_language.xml",
+    "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/language/materialsymbolsrounded/language_24px.xml",
+    "sha256": "85b63f92da0edae5dfacb17b2ddc67a92c939ba4c872ee189d97c4efc9c00c4b"
+  },
+  {
     "path": "res/drawable/ms_forward_10.xml",
     "url": "https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android/forward_10/materialsymbolsrounded/forward_10_24px.xml",
     "sha256": "36bfafe17eb2b55f1c7a28ea72519084380364d256f8bdf718a2db9893552ae5"

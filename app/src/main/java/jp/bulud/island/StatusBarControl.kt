@@ -154,12 +154,15 @@ class StatusBarControl(private val context: Context) {
                     AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> 26
                     else -> continue
                 }
-                val label = d.productName?.toString()?.takeIf { it.isNotBlank() } ?: when (kind) {
-                    2 -> "スマートフォン"
-                    3 -> "有線イヤホン"
-                    22 -> "USBオーディオ"
-                    else -> "Bluetoothデバイス"
-                }
+                val label = d.productName?.toString()?.takeIf { it.isNotBlank() } ?: IslandLanguage.text(
+                    context,
+                    when (kind) {
+                        2 -> R.string.device_smartphone
+                        3 -> R.string.device_wired_earphones
+                        22 -> R.string.device_usb_audio
+                        else -> R.string.bt_device
+                    },
+                )
                 if (seen.add("$kind:$label")) {
                     fallback += AudioOutputRoute("local:${d.id}", label, kind, selected = false, connected = true)
                 }

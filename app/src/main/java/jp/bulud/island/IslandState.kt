@@ -7,15 +7,15 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.channels.BufferOverflow
 
 data class IslandState(
-    val title: String = "再生中の曲はありません",
-    val artist: String = "音楽ファイルを選んでください",
+    val title: String = "",
+    val artist: String = "",
     val composer: String = "",
     val playing: Boolean = false,
     val artwork: Bitmap? = null,
     val levels: List<Float> = List(9) { 0f },
     val overlay: Boolean = false,
     val capture: Boolean = false,
-    val source: String = "待機中",
+    val source: String = "",
     val message: String = "",
     val position: Long = 0,
     val duration: Long = 0,

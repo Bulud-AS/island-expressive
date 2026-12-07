@@ -1,13 +1,14 @@
 package jp.bulud.island
 
 import android.app.PendingIntent
+import android.content.Context
 import java.util.Locale
 
-enum class CallPhase(val label: String) {
-    Ringing("着信"),
-    Ongoing("通話中"),
-    Ended("通話終了"),
-    RingingEnded("着信終了"),
+enum class CallPhase(val label: String, val labelRes: Int) {
+    Ringing("着信", R.string.call_ringing),
+    Ongoing("通話中", R.string.call_ongoing),
+    Ended("通話終了", R.string.call_ended),
+    RingingEnded("着信終了", R.string.call_ringing_ended),
 }
 
 internal const val CallEndMillis = 1_500L
@@ -61,6 +62,14 @@ data class CallActivity(
         CallPhase.RingingEnded -> if (secondary) "終了" else phase.label
     }
 
+    internal fun localizedReading(context: Context, now: Long, secondary: Boolean = false): String = when (phase) {
+        CallPhase.Ringing -> if (secondary) IslandLanguage.text(context, phase.labelRes) else caller.ifBlank { IslandLanguage.text(context, phase.labelRes) }
+        CallPhase.Ongoing -> duration(now) ?: IslandLanguage.text(context, phase.labelRes)
+        CallPhase.Ended -> if (secondary) IslandLanguage.text(context, R.string.call_ended_short)
+            else duration(now)?.let { IslandLanguage.text(context, R.string.call_ended_with_duration, it) } ?: IslandLanguage.text(context, phase.labelRes)
+        CallPhase.RingingEnded -> if (secondary) IslandLanguage.text(context, R.string.call_ended_short) else IslandLanguage.text(context, phase.labelRes)
+    }
+
     internal fun finish(now: Long, shownAt: Long = now, outsideIsland: Boolean = false) = copy(
         phase = if (phase == CallPhase.Ringing) CallPhase.RingingEnded else CallPhase.Ended,
         endedAtMs = now,
@@ -93,6 +102,6 @@ data class CallActivity(
     }
 
     companion object {
-        internal fun sample(now: Long) = CallActivity("demo-call:$now", CallPhase.Ringing, "佐藤美咲", demo = true)
+        internal fun sample(now: Long) = CallActivity("demo-call:$now", CallPhase.Ringing, "Misaki Sato", demo = true)
     }
 }

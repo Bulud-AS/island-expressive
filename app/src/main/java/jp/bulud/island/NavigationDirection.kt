@@ -20,6 +20,17 @@ internal val NavigationManeuver.directionLabel: String?
         else -> null
     }
 
+internal val NavigationManeuver.directionLabelRes: Int?
+    get() = when (this) {
+        NavigationManeuver.TurnLeft -> R.string.nav_turn_left
+        NavigationManeuver.TurnRight -> R.string.nav_turn_right
+        NavigationManeuver.SlightLeft -> R.string.nav_slight_left
+        NavigationManeuver.SlightRight -> R.string.nav_slight_right
+        NavigationManeuver.UTurn -> R.string.nav_u_turn
+        NavigationManeuver.Straight -> R.string.nav_straight
+        else -> null
+    }
+
 @Composable
 internal fun NavigationDirectionIcon(direction: NavigationManeuver, color: Color, modifier: Modifier) {
     Canvas(modifier) {

@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -34,21 +35,21 @@ internal const val DefaultIslandTopDp = 6f
 internal const val DefaultIslandHeightDp = 24f
 internal const val DefaultIslandExpandedHeightDp = 208f
 
-internal enum class SettingsTheme(val label: String) {
-    System("端末に合わせる"), Light("ライト"), Dark("ダーク");
+internal enum class SettingsTheme(val label: Int) {
+    System(R.string.follow_device), Light(R.string.light), Dark(R.string.dark);
 
     companion object {
         fun from(value: String?) = entries.firstOrNull { it.name == value } ?: System
     }
 }
 
-internal enum class SettingsPalette(val label: String, val light: Color, val dark: Color) {
-    Wallpaper("壁紙に合わせる", Color(0xFF43556F), Color(0xFFB6C8E6)),
-    Slate("スレート", Color(0xFF43556F), Color(0xFFB6C8E6)),
-    Cobalt("コバルト", Color(0xFF29509F), Color(0xFFAEC7FF)),
-    Sage("セージ", Color(0xFF3C5E48), Color(0xFFACD1B3)),
-    Terracotta("テラコッタ", Color(0xFF8C4634), Color(0xFFFFB5A1)),
-    Iris("アイリス", Color(0xFF5E46A1), Color(0xFFCFBCFF));
+internal enum class SettingsPalette(val label: Int, val light: Color, val dark: Color) {
+    Wallpaper(R.string.wallpaper, Color(0xFF43556F), Color(0xFFB6C8E6)),
+    Slate(R.string.slate, Color(0xFF43556F), Color(0xFFB6C8E6)),
+    Cobalt(R.string.cobalt, Color(0xFF29509F), Color(0xFFAEC7FF)),
+    Sage(R.string.sage, Color(0xFF3C5E48), Color(0xFFACD1B3)),
+    Terracotta(R.string.terracotta, Color(0xFF8C4634), Color(0xFFFFB5A1)),
+    Iris(R.string.iris, Color(0xFF5E46A1), Color(0xFFCFBCFF));
 
     companion object {
         fun from(value: String?) = entries.firstOrNull { it.name == value } ?: Slate
@@ -134,7 +135,7 @@ internal fun SettingsPalettePicker(
                                 }
                                 if (selected) Icon(Symbols.CheckCircle, null, Modifier.size(18.dp), tint = selectedColors.primary)
                             }
-                            Text(option.label, style = MaterialTheme.typography.labelLarge, color = selectedColors.onSurface)
+                            Text(stringResource(option.label), style = MaterialTheme.typography.labelLarge, color = selectedColors.onSurface)
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -155,7 +156,7 @@ internal fun SettingsBrightnessPicker(theme: SettingsTheme, onChange: (SettingsT
                     shape = SegmentedButtonDefaults.itemShape(index, SettingsTheme.entries.size),
                     modifier = Modifier.heightIn(min = 48.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                ) { Text(option.label) }
+                ) { Text(stringResource(option.label)) }
             }
         }
     } else {
@@ -170,7 +171,7 @@ internal fun SettingsBrightnessPicker(theme: SettingsTheme, onChange: (SettingsT
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         RadioButton(selected, onClick = null)
-                        Text(option.label)
+                        Text(stringResource(option.label))
                     }
                 }
             }

@@ -74,7 +74,10 @@ data class NavigationState(
     val remainingMeters: Float? = null,
     val remainingMinutes: Float? = null,
     val remainingStops: Int? = null,
+    val initialStops: Int? = null,
     val initialMinutes: Float? = null,
+    val originCode: String = "",
+    val destinationCode: String = "",
     val updatedAtMs: Long = 0L,
     val maneuver: NavigationManeuver = NavigationManeuver.Generic,
     val directionIcon: Bitmap? = null,
@@ -101,6 +104,7 @@ internal class NavigationProgressTracker {
     private var initialMeters: Float? = null
     private var initialMinutes: Float? = null
     private var initialStops: Int? = null
+    val currentInitialStops: Int? get() = initialStops
 
     fun reset() {
         sessionKey = ""
@@ -184,7 +188,8 @@ internal class NavigationProgressTracker {
             if (state.demo) {
                 val elapsedSec = ((nowMs - state.updatedAtMs).coerceAtLeast(0L) / 1000f)
                 val base = state.progress.coerceIn(0.05f, 0.9f)
-                return ((base + elapsedSec / 90f) % 1f).coerceIn(0.04f, 0.98f)
+                val cycleSec = if (state.transportMode == NavigationTransportMode.Flight) 24f else 90f
+                return ((base + elapsedSec / cycleSec) % 1f).coerceIn(0.04f, 0.98f)
             }
             if (state.hasExplicitProgress) return state.progress.coerceIn(0f, 1f)
             val dep = state.departureMinutes
@@ -368,13 +373,62 @@ internal object NavigationParser {
 
     private val distanceRegex = Regex("""(\d+(?:\.\d+)?)\s*(km|m|ft|mi|キロ|メートル)""", RegexOption.IGNORE_CASE)
     private val durationRegex = Regex("""(\d+)\s*(?:時間|hr)\s*(\d+)\s*(?:分|min)|(\d+)\s*(?:時間|hr)|(\d+)\s*(?:分|min)""", RegexOption.IGNORE_CASE)
-    private val departureRegex = Regex("""(?:出発\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})\s*発)""")
-    private val arrivalRegex = Regex("""((?:\d{1,2}:\d{2}\s*(?:着|到着))|(?:到着\s*\d{1,2}:\d{2})|(?:\d{1,2}:\d{2}\s*(?:AM|PM)?\s*ETA))""", RegexOption.IGNORE_CASE)
+    private val departureRegex = Regex("""(?:(?:出発|depart(?:ure)?|dep)\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})\s*(?:発|dep))""", RegexOption.IGNORE_CASE)
+    private val arrivalRegex = Regex("""((?:\d{1,2}:\d{2}\s*(?:着|到着))|(?:(?:到着|arrive|arr)\s*\d{1,2}:\d{2})|(?:\d{1,2}:\d{2}\s*(?:AM|PM)?\s*(?:ETA|arr)))""", RegexOption.IGNORE_CASE)
     private val stopsJaRegex = Regex("""((?:あと\s*)?\d+\s*駅(?:\s*(?:通過|先|目))?|次で降車|次の駅)""")
     private val stopsEnRegex = Regex("""(\d+\s*stops?(?:\s*left)?|next\s*stop)""", RegexOption.IGNORE_CASE)
     private val walkHintRegex = Regex("""(徒歩|歩い|歩き|walk|walking|on\s*foot)""", RegexOption.IGNORE_CASE)
-    private val flightHintRegex = Regex("""(飛行機|飛行中|航空便|フライト|\bflight\b|\bairplane\b)""", RegexOption.IGNORE_CASE)
-    private val shinkansenHintRegex = Regex("""(新幹線|のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|つばさ|みずほ|さくら|つばめ|とき|やまびこ|なすの|shinkansen|bullet\s*train)""", RegexOption.IGNORE_CASE)
+    private val flightHintRegex = Regex("""(飛行機|飛行中|航空便|フライト|\bflight\b|\bairplane\b|空港\s*(?:→|->|›)\s*[^\s·・]{1,16}空港|airport\s*(?:→|->|›)\s*[^\n·・]{1,28}airport)""", RegexOption.IGNORE_CASE)
+    private val shinkansenHintRegex = Regex("""(新幹線|のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|つばさ|みずほ|さくら|つばめ|とき|やまびこ|なすの|shinkansen|bullet\s*train|\b(?:nozomi|hikari|kodama|hayabusa|komachi|kagayaki|hakutaka|tsubasa|mizuho|sakura|tsubame|toki|yamabiko|nasuno)\b)""", RegexOption.IGNORE_CASE)
+    private val airportArrowRegex = Regex("""([^→\->›·・\n]{2,32}?)\s*(?:→|->|›)\s*([^→\->›·・\n]{2,32})""")
+    private val iataCodeRegex = Regex("""\b([A-Z]{3})\b""")
+    private val knownAirportCodes = listOf(
+        "成田" to "NRT", "narita" to "NRT",
+        "羽田" to "HND", "haneda" to "HND",
+        "新千歳" to "CTS", "new chitose" to "CTS", "chitose" to "CTS",
+        "関西国際" to "KIX", "関西空港" to "KIX", "kansai" to "KIX",
+        "伊丹" to "ITM", "大阪国際" to "ITM", "itami" to "ITM",
+        "福岡" to "FUK", "fukuoka" to "FUK",
+        "那覇" to "OKA", "naha" to "OKA",
+        "中部国際" to "NGO", "セントレア" to "NGO", "chubu" to "NGO", "centrair" to "NGO",
+        "仙台" to "SDJ", "sendai" to "SDJ",
+        "広島" to "HIJ", "hiroshima" to "HIJ",
+        "神戸" to "UKB", "kobe" to "UKB",
+        "鹿児島" to "KOJ", "kagoshima" to "KOJ",
+        "熊本" to "KMJ", "kumamoto" to "KMJ",
+        "長崎" to "NGS", "nagasaki" to "NGS",
+        "宮崎" to "KMI", "miyazaki" to "KMI",
+        "大分" to "OIT", "oita" to "OIT",
+        "松山" to "MYJ", "matsuyama" to "MYJ",
+        "高松" to "TAK", "takamatsu" to "TAK",
+        "岡山" to "OKJ", "okayama" to "OKJ",
+        "小松" to "KMQ", "komatsu" to "KMQ",
+        "san francisco" to "SFO", "サンフランシスコ" to "SFO",
+        "portland" to "PDX", "ポートランド" to "PDX",
+        "los angeles" to "LAX", "ロサンゼルス" to "LAX",
+        "incheon" to "ICN", "仁川" to "ICN",
+        "taoyuan" to "TPE", "桃園" to "TPE",
+        "changi" to "SIN", "チャンギ" to "SIN",
+        "heathrow" to "LHR", "ヒースロー" to "LHR",
+    )
+
+    internal fun extractFlightEndpoints(fields: List<String>): Pair<String, String> {
+        fun resolveAirportCode(segment: String): String {
+            val trimmed = segment.trim()
+            iataCodeRegex.find(trimmed)?.groupValues?.get(1)?.let { return it }
+            val lower = trimmed.lowercase()
+            return knownAirportCodes.firstOrNull { (key, _) -> lower.contains(key) }?.second.orEmpty()
+        }
+        for (field in fields) {
+            val match = airportArrowRegex.find(field) ?: continue
+            val origin = resolveAirportCode(match.groupValues[1])
+            val dest = resolveAirportCode(match.groupValues[2])
+            if (origin.isNotBlank() && dest.isNotBlank() && origin != dest) {
+                return origin to dest
+            }
+        }
+        return "" to ""
+    }
     private val highwayCarHintRegex = Regex("""(高速|インター|JCT|IC|料金所|自動車道|expressway|highway|driving)""", RegexOption.IGNORE_CASE)
     private val etaHintRegex = Regex("""(到着|着|残り|時間|分|発|出発|ETA|\bmin\b|\bhr\b|\d{1,2}:\d{2})""", RegexOption.IGNORE_CASE)
     private val transitHintRegex = Regex("""(駅|線|電車|地下鉄|メトロ|バス|乗換|乗り換え|降車|ホーム|番線|特急|急行|快速|各停|train|subway|metro|bus|transit|stops?)""", RegexOption.IGNORE_CASE)
@@ -696,6 +750,9 @@ internal object NavigationParser {
         val driving = if (transportMode == NavigationTransportMode.Car) {
             drivingDistances(packageName, cleanTitle, cleanSub, allFields, maneuver)
         } else DrivingDistances()
+        val (originCode, destinationCode) = if (transportMode == NavigationTransportMode.Flight) {
+            extractFlightEndpoints(allFields)
+        } else "" to ""
 
         return NavigationState(
             active = true,
@@ -717,7 +774,10 @@ internal object NavigationParser {
             remainingMeters = totalMeters,
             remainingMinutes = remainingMinutes,
             remainingStops = remainingStops,
+            initialStops = effectiveTracker.currentInitialStops,
             initialMinutes = initMin,
+            originCode = originCode,
+            destinationCode = destinationCode,
             updatedAtMs = nowMs,
             maneuver = maneuver,
             routeBadge = routeBadge,
@@ -819,109 +879,206 @@ internal object NavigationParser {
         bitmap
     }.getOrNull()
 
-    fun demoState(variant: Int = 0): NavigationState {
+    fun demoState(variant: Int = 0, context: Context? = null): NavigationState {
         val now = System.currentTimeMillis()
+        fun text(resId: Int, fallback: String, vararg args: Any): String =
+            if (context != null) IslandLanguage.text(context, resId, *args) else fallback
+        val depSuffix = text(R.string.nav_departure, "Dep")
+        val arrSuffix = text(R.string.nav_arrival, "Arr")
         return when (variant) {
-            1, 6 -> NavigationState(
-                active = true,
-                packageName = "com.google.android.apps.maps",
-                appLabel = "マップ",
-                legType = NavigationLegType.TransitRide,
-                transportMode = NavigationTransportMode.Train,
-                compactPrimary = "あと3駅",
-                compactSecondary = "9分",
-                headline = "あと 3 駅",
-                secondaryMetric = "9 分 · 5.4 km",
-                placeName = if (variant == 1) "山手線 · 新宿駅で降車" else "銀座線 · 銀座駅で降車",
-                routeBadge = NavigationRouteBadges.findRail(listOf(if (variant == 1) "山手線" else "銀座線")),
-                departureTime = "9:03 発",
-                arrivalTime = "9:12 着",
-                progress = 0.35f,
-                updatedAtMs = now,
-                maneuver = NavigationManeuver.Transit,
-                demo = true,
-                demoVariant = variant,
-            )
-            2 -> NavigationState(
-                active = true,
-                packageName = "com.google.android.apps.maps",
-                appLabel = "マップ",
-                legType = NavigationLegType.TransitRide,
-                transportMode = NavigationTransportMode.Shinkansen,
-                compactPrimary = "1時間25分",
-                compactSecondary = "240km",
-                headline = "1 時間 25 分",
-                secondaryMetric = "240 km · のぞみ",
-                placeName = "東京駅 16番線 · 新大阪方面",
-                routeBadge = NavigationRouteBadges.findRail(listOf("東海道新幹線")),
-                departureTime = "10:12 発",
-                arrivalTime = "11:37 着",
-                progress = 0.28f,
-                updatedAtMs = now,
-                maneuver = NavigationManeuver.Transit,
-                demo = true,
-                demoVariant = 2,
-            )
-            3, 5 -> NavigationState(
-                active = true,
-                packageName = "com.google.android.apps.maps",
-                appLabel = "マップ",
-                legType = NavigationLegType.TurnByTurn,
-                transportMode = NavigationTransportMode.Car,
-                compactPrimary = "12分",
-                compactSecondary = "200m",
-                headline = "12 分",
-                secondaryMetric = "200 m · 4.2 km",
-                drivingDistances = DrivingDistances(next = "200 m", destination = "4.2 km"),
-                placeName = if (variant == 3) "左折 · 国道20号（甲州街道）" else "左折 · 県道13号",
-                routeBadge = NavigationRouteBadges.findRoad(
-                    listOf(if (variant == 3) "国道20号" else "県道13号"),
-                ),
-                departureTime = "15:08 発",
-                arrivalTime = "15:20 着",
-                progress = 0.48f,
-                updatedAtMs = now,
-                maneuver = NavigationManeuver.TurnLeft,
-                demo = true,
-                demoVariant = variant,
-            )
-            4 -> NavigationState(
-                active = true,
-                packageName = "com.google.android.apps.maps",
-                legType = NavigationLegType.TransitRide,
-                transportMode = NavigationTransportMode.Flight,
-                compactPrimary = "1時間15分",
-                compactSecondary = "510km",
-                headline = "1時間15分",
-                secondaryMetric = "510 km",
-                placeName = "成田空港 → 新千歳空港",
-                departureTime = "14:00 発",
-                arrivalTime = "15:35 着",
-                progress = 0.42f,
-                updatedAtMs = now,
-                maneuver = NavigationManeuver.Transit,
-                demo = true,
-                demoVariant = 4,
-            )
-            else -> NavigationState(
-                active = true,
-                packageName = "com.google.android.apps.maps",
-                appLabel = "マップ",
-                legType = NavigationLegType.WalkToStation,
-                transportMode = NavigationTransportMode.Walk,
-                compactPrimary = "21分",
-                compactSecondary = "1.4km",
-                headline = "徒歩 21 分",
-                secondaryMetric = "1.4 km",
-                placeName = "渋谷駅",
-                departureTime = "4:55 発",
-                arrivalTime = "8:58 着",
-                progress = 0.22f,
-                updatedAtMs = now,
-                maneuver = NavigationManeuver.Walk,
-                demo = true,
-                demoVariant = 0,
-            )
+            1, 6 -> {
+                val label = if (variant == 1) {
+                    text(R.string.demo_nav_train_yamanote_label, "Yamanote Line")
+                } else {
+                    text(R.string.demo_nav_train_ginza_label, "Ginza Line")
+                }
+                val place = if (variant == 1) {
+                    text(R.string.demo_nav_train_yamanote_place, "Yamanote Line · Get off at Shinjuku")
+                } else {
+                    text(R.string.demo_nav_train_ginza_place, "Ginza Line · Get off at Ginza")
+                }
+                val durCompact = text(R.string.nav_duration_m_compact, "9 min", 9)
+                val durFull = text(R.string.nav_duration_m, "9 min", 9)
+                NavigationState(
+                    active = true,
+                    packageName = "com.google.android.apps.maps",
+                    appLabel = text(R.string.maps, "Maps"),
+                    legType = NavigationLegType.TransitRide,
+                    transportMode = NavigationTransportMode.Train,
+                    compactPrimary = text(R.string.nav_stops_remaining_compact, "3 stops", 3),
+                    compactSecondary = durCompact,
+                    headline = text(R.string.nav_stops_remaining, "3 stops", 3),
+                    secondaryMetric = "$durFull · 5.4 km",
+                    placeName = place,
+                    routeBadge = NavigationRouteBadges.findRail(listOf(if (variant == 1) "山手線" else "銀座線"))?.copy(
+                        label = label,
+                    ),
+                    departureTime = "9:03 $depSuffix",
+                    arrivalTime = "9:12 $arrSuffix",
+                    progress = 0.50f,
+                    remainingStops = 3,
+                    initialStops = 6,
+                    updatedAtMs = now,
+                    maneuver = NavigationManeuver.Transit,
+                    demo = true,
+                    demoVariant = variant,
+                )
+            }
+            2 -> {
+                val duration = text(R.string.nav_duration_hm, "1h 25m", 1, 25)
+                NavigationState(
+                    active = true,
+                    packageName = "com.google.android.apps.maps",
+                    appLabel = text(R.string.maps, "Maps"),
+                    legType = NavigationLegType.TransitRide,
+                    transportMode = NavigationTransportMode.Shinkansen,
+                    compactPrimary = duration,
+                    compactSecondary = "240km",
+                    headline = duration,
+                    secondaryMetric = text(R.string.demo_nav_shinkansen_metric, "240 km · Nozomi"),
+                    placeName = text(R.string.demo_nav_shinkansen_place, "Tokyo Sta. Platform 16 · For Shin-Osaka"),
+                    routeBadge = NavigationRouteBadges.findRail(listOf("東海道新幹線"))?.copy(
+                        label = text(R.string.demo_nav_shinkansen_label, "Tokaido Shinkansen"),
+                    ),
+                    departureTime = "10:12 $depSuffix",
+                    arrivalTime = "11:37 $arrSuffix",
+                    progress = 0.28f,
+                    updatedAtMs = now,
+                    maneuver = NavigationManeuver.Transit,
+                    demo = true,
+                    demoVariant = 2,
+                )
+            }
+            3, 5 -> {
+                val label = if (variant == 3) {
+                    text(R.string.demo_nav_car_route20_label, "Route 20")
+                } else {
+                    text(R.string.demo_nav_car_pref13_label, "Pref. Route 13")
+                }
+                val place = if (variant == 3) {
+                    text(R.string.demo_nav_car_route20_place, "Turn left · Route 20 (Koshu Kaido)")
+                } else {
+                    text(R.string.demo_nav_car_pref13_place, "Turn left · Pref. Route 13")
+                }
+                NavigationState(
+                    active = true,
+                    packageName = "com.google.android.apps.maps",
+                    appLabel = text(R.string.maps, "Maps"),
+                    legType = NavigationLegType.TurnByTurn,
+                    transportMode = NavigationTransportMode.Car,
+                    compactPrimary = text(R.string.nav_duration_m_compact, "12 min", 12),
+                    compactSecondary = "200m",
+                    headline = text(R.string.nav_duration_m, "12 min", 12),
+                    secondaryMetric = "200 m · 4.2 km",
+                    drivingDistances = DrivingDistances(next = "200 m", destination = "4.2 km"),
+                    placeName = place,
+                    routeBadge = NavigationRouteBadges.findRoad(
+                        listOf(if (variant == 3) "国道20号" else "県道13号"),
+                    )?.copy(label = label),
+                    departureTime = "15:08 $depSuffix",
+                    arrivalTime = "15:20 $arrSuffix",
+                    progress = 0.48f,
+                    updatedAtMs = now,
+                    maneuver = NavigationManeuver.TurnLeft,
+                    demo = true,
+                    demoVariant = variant,
+                )
+            }
+            4 -> {
+                val duration = text(R.string.nav_duration_hm, "1h 15m", 1, 15)
+                NavigationState(
+                    active = true,
+                    packageName = "com.google.android.apps.maps",
+                    appLabel = text(R.string.maps, "Maps"),
+                    legType = NavigationLegType.TransitRide,
+                    transportMode = NavigationTransportMode.Flight,
+                    compactPrimary = duration,
+                    compactSecondary = "510km",
+                    headline = duration,
+                    secondaryMetric = "510 km",
+                    placeName = text(R.string.demo_nav_flight_place, "Narita Airport → New Chitose Airport"),
+                    departureTime = "14:00 $depSuffix",
+                    arrivalTime = "15:35 $arrSuffix",
+                    progress = 0.14f,
+                    originCode = "NRT",
+                    destinationCode = "CTS",
+                    updatedAtMs = now,
+                    maneuver = NavigationManeuver.Transit,
+                    demo = true,
+                    demoVariant = 4,
+                )
+            }
+            else -> {
+                val walkDur = text(R.string.nav_duration_m, "21 min", 21)
+                NavigationState(
+                    active = true,
+                    packageName = "com.google.android.apps.maps",
+                    appLabel = text(R.string.maps, "Maps"),
+                    legType = NavigationLegType.WalkToStation,
+                    transportMode = NavigationTransportMode.Walk,
+                    compactPrimary = text(R.string.nav_duration_m_compact, "21 min", 21),
+                    compactSecondary = "1.4km",
+                    headline = text(R.string.nav_walk_prefix, "Walk 21 min", walkDur),
+                    secondaryMetric = "1.4 km",
+                    placeName = text(R.string.demo_nav_walk_place, "Shibuya Station"),
+                    departureTime = "4:55 $depSuffix",
+                    arrivalTime = "8:58 $arrSuffix",
+                    progress = 0.22f,
+                    updatedAtMs = now,
+                    maneuver = NavigationManeuver.Walk,
+                    demo = true,
+                    demoVariant = 0,
+                )
+            }
         }
     }
+}
+
+private val LocalizedWalkPrefixRegex = Regex("""^徒歩\s+(.+)$""")
+private val LocalizedStopsRegex = Regex("""^あと\s*(\d+)\s*駅$""")
+private val LocalizedDurationHmRegex = Regex("""(\d+)\s*(?:時間|hr|h)\s*(\d+)\s*(?:分|min|m)\b""", RegexOption.IGNORE_CASE)
+private val LocalizedDurationHRegex = Regex("""(\d+)\s*(?:時間|hr)\b""", RegexOption.IGNORE_CASE)
+private val LocalizedDurationMRegex = Regex("""(\d+)\s*(?:分|min)\b""", RegexOption.IGNORE_CASE)
+
+internal fun localizeNavigationText(context: Context, raw: String, compact: Boolean = false): String {
+    val text = raw.trim()
+    if (text.isEmpty()) return ""
+    when (text) {
+        "徒歩" -> return IslandLanguage.text(context, R.string.walking)
+        "経路" -> return IslandLanguage.text(context, R.string.route)
+        "乗車中" -> return IslandLanguage.text(context, R.string.nav_riding)
+        "飛行機" -> return IslandLanguage.text(context, R.string.flight)
+        "次で降車" -> return IslandLanguage.text(context, R.string.nav_next_stop)
+    }
+    LocalizedStopsRegex.matchEntire(text)?.let { match ->
+        val count = match.groupValues[1].toIntOrNull() ?: return text
+        val resId = when {
+            count == 1 -> R.string.nav_stop_remaining_one
+            compact -> R.string.nav_stops_remaining_compact
+            else -> R.string.nav_stops_remaining
+        }
+        return if (count == 1) IslandLanguage.text(context, resId) else IslandLanguage.text(context, resId, count)
+    }
+    LocalizedWalkPrefixRegex.matchEntire(text)?.let { match ->
+        val rest = localizeNavigationDurations(context, match.groupValues[1], compact)
+        return IslandLanguage.text(context, R.string.nav_walk_prefix, rest)
+    }
+    return localizeNavigationDurations(context, text, compact)
+}
+
+private fun localizeNavigationDurations(context: Context, text: String, compact: Boolean): String {
+    var result = LocalizedDurationHmRegex.replace(text) { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+        val min = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+        IslandLanguage.text(context, R.string.nav_duration_hm, h, min)
+    }
+    result = LocalizedDurationHRegex.replace(result) { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+        IslandLanguage.text(context, R.string.nav_duration_h, h)
+    }
+    result = LocalizedDurationMRegex.replace(result) { m ->
+        val min = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+        IslandLanguage.text(context, if (compact) R.string.nav_duration_m_compact else R.string.nav_duration_m, min)
+    }
+    return result
 }

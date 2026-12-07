@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -40,25 +42,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
 
-internal enum class AlbumFrameShape(val id: String, val label: String) {
-    Default("default", "標準"),
-    Circle("circle", "円"),
-    Square("square", "角丸"),
-    Slanted("slanted", "スラント"),
-    Arch("arch", "アーチ"),
-    Gem("gem", "ジェム"),
-    Clover4("clover4", "クローバー4"),
-    Clover8("clover8", "クローバー8"),
-    Cookie4("cookie4", "クッキー4"),
-    Cookie6("cookie6", "クッキー6"),
-    Cookie9("cookie9", "クッキー9"),
-    Cookie12("cookie12", "クッキー12"),
-    Sunny("sunny", "サニー"),
-    SoftBurst("soft_burst", "バースト"),
-    Flower("flower", "フラワー"),
-    Puffy("puffy", "パフィー"),
-    Heart("heart", "ハート"),
-    PixelCircle("pixel_circle", "ピクセル");
+internal enum class AlbumFrameShape(val id: String, val label: Int) {
+    Default("default", R.string.standard),
+    Circle("circle", R.string.shape_circle),
+    Square("square", R.string.shape_rounded),
+    Slanted("slanted", R.string.shape_slant),
+    Arch("arch", R.string.shape_arch),
+    Gem("gem", R.string.shape_gem),
+    Clover4("clover4", R.string.shape_clover4),
+    Clover8("clover8", R.string.shape_clover8),
+    Cookie4("cookie4", R.string.shape_cookie4),
+    Cookie6("cookie6", R.string.shape_cookie6),
+    Cookie9("cookie9", R.string.shape_cookie9),
+    Cookie12("cookie12", R.string.shape_cookie12),
+    Sunny("sunny", R.string.shape_sunny),
+    SoftBurst("soft_burst", R.string.shape_burst),
+    Flower("flower", R.string.shape_flower),
+    Puffy("puffy", R.string.shape_puffy),
+    Heart("heart", R.string.shape_heart),
+    PixelCircle("pixel_circle", R.string.shape_pixel);
 
     fun polygon(): RoundedPolygon? = when (this) {
         Default -> null
@@ -245,7 +247,7 @@ internal fun AlbumArtworkFrame(
                 if (image != null) {
                     Image(
                         image.asImageBitmap(),
-                        "アルバム画像",
+                        stringResource(R.string.album_art),
                         Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                     )
@@ -276,14 +278,14 @@ internal fun AlbumFrameSettingsPanel(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
-            title = "アルバムフレーム",
+            title = stringResource(R.string.album_frame),
             trailing = {
                 TextButton(
                     onClick = { AlbumFramePreferences.reset(prefs) },
                     shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 ) {
-                    Text("初期値に戻す", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.reset_defaults), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
             },
         )
@@ -321,7 +323,7 @@ internal fun AlbumFrameSettingsPanel(
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
-                                        options.shape.label,
+                                        stringResource(options.shape.label),
                                         style = MaterialTheme.typography.titleMediumEmphasized,
                                         color = Color(0xFFF5F5F5),
                                     )
@@ -402,7 +404,7 @@ internal fun AlbumFrameSettingsPanel(
                                         .background(if (selected) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.72f)),
                                 )
                                 Text(
-                                    item.label,
+                                    stringResource(item.label),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = fg,
@@ -416,7 +418,7 @@ internal fun AlbumFrameSettingsPanel(
             }
 
             SegmentedSliderItem(
-                label = "展開時の画像サイズ",
+                label = stringResource(R.string.expanded_art_size),
                 value = options.scale,
                 range = 0.9f..1.4f,
                 onValueChange = { value -> AlbumFramePreferences.update(prefs) { it.copy(scale = value) } },
@@ -426,7 +428,7 @@ internal fun AlbumFrameSettingsPanel(
             )
 
             SegmentedSliderItem(
-                label = "フレームの角度",
+                label = stringResource(R.string.frame_angle),
                 value = options.rotation,
                 range = 0f..360f,
                 onValueChange = { value -> AlbumFramePreferences.update(prefs) { it.copy(rotation = value) } },
@@ -436,7 +438,7 @@ internal fun AlbumFrameSettingsPanel(
             )
 
             SegmentedSwitchItem(
-                title = "回転",
+                title = stringResource(R.string.rotation),
                 description = "",
                 checked = options.spinEnabled,
                 onCheckedChange = { checked -> AlbumFramePreferences.update(prefs) { it.copy(spinEnabled = checked) } },
@@ -452,17 +454,17 @@ internal fun AlbumFrameSettingsPanel(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     SegmentedSliderItem(
-                        label = "再生中の回転速度",
+                        label = stringResource(R.string.playback_rotation_speed),
                         value = options.spinSpeed,
                         range = 4f..60f,
                         onValueChange = { value -> AlbumFramePreferences.update(prefs) { it.copy(spinSpeed = value) } },
                         index = 4,
                         count = 6,
-                        valueLabel = "${options.spinSpeed.roundToInt()}°/秒",
+                        valueLabel = stringResource(R.string.degrees_per_second, options.spinSpeed.roundToInt()),
                     )
 
                     SegmentedSwitchItem(
-                        title = "画像も一緒に回転",
+                        title = stringResource(R.string.rotate_artwork),
                         description = "",
                         checked = options.rotateArtwork,
                         onCheckedChange = { checked -> AlbumFramePreferences.update(prefs) { it.copy(rotateArtwork = checked) } },

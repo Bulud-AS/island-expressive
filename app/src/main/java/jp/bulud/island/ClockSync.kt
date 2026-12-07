@@ -12,9 +12,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import java.util.Locale
 
-enum class ClockKind(val label: String) {
-    Timer("タイマー"),
-    Stopwatch("ストップウォッチ"),
+enum class ClockKind(val label: String, val labelRes: Int) {
+    Timer("タイマー", R.string.timer),
+    Stopwatch("ストップウォッチ", R.string.stopwatch),
 }
 
 data class ClockAction(val label: String, val intent: PendingIntent)

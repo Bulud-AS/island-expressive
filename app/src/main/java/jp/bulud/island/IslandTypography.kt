@@ -20,7 +20,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
 
-private data class IslandTypefaceFont(override val weight: FontWeight) : AndroidFont(
+private data class IslandTypefaceFont(
+    override val weight: FontWeight,
+    val width: Float = 100f,
+    val roundness: Float = 50f,
+    val slant: Float = 0f,
+    val opticalSize: Float? = null,
+) : AndroidFont(
     FontLoadingStrategy.Blocking,
     IslandTypefaceLoader,
     FontVariation.Settings(),
@@ -46,9 +52,20 @@ private object IslandTypefaceLoader : AndroidFont.TypefaceLoader {
     }
 
     override fun loadBlocking(context: Context, font: AndroidFont): Typeface {
+        val spec = font as? IslandTypefaceFont
         val weight = font.weight.weight
+        val width = spec?.width ?: 100f
+        val roundness = spec?.roundness ?: 50f
+        val slant = spec?.slant ?: 0f
+        val variation = buildString {
+            append("'wght' ").append(weight)
+            append(", 'ROND' ").append(roundness)
+            if (width != 100f) append(", 'wdth' ").append(width)
+            if (slant != 0f) append(", 'slnt' ").append(slant)
+            spec?.opticalSize?.let { append(", 'opsz' ").append(it) }
+        }
         val latin = AndroidPlatformFont.Builder(context.resources, R.font.google_sans_flex)
-            .setFontVariationSettings("'wght' $weight, 'ROND' 50")
+            .setFontVariationSettings(variation)
             .setWeight(weight)
             .build()
         return Typeface.CustomFallbackBuilder(AndroidPlatformFontFamily.Builder(latin).build())
@@ -144,4 +161,49 @@ internal object ClockExpressiveFonts {
             ),
         )
     )
+}
+
+internal object NavigationExpressiveFonts {
+    private const val FlightSteps = 24
+
+    private fun flex(
+        weight: Int,
+        width: Float,
+        roundness: Float,
+        slant: Float = 0f,
+        opticalSize: Float = 48f,
+    ): FontFamily = FontFamily(
+        IslandTypefaceFont(
+            weight = FontWeight(weight),
+            width = width,
+            roundness = roundness,
+            slant = slant,
+            opticalSize = opticalSize,
+        )
+    )
+
+    // Pre-cached variable font ramp so Flight origin/destination endpoints morph smoothly
+    // from bold-wide at departure to condensed-thin as the flight approaches arrival.
+    private val flightFaces by lazy {
+        List(FlightSteps + 1) { step ->
+            val t = step.toFloat() / FlightSteps
+            flex(
+                weight = lerp(300, 900, t),
+                width = lerp(55f, 148f, t),
+                roundness = lerp(0f, 50f, t),
+                slant = lerp(0f, -10f, t),
+                opticalSize = 72f,
+            )
+        }
+    }
+
+    fun flightEndpoint(emphasis: Float): FontFamily =
+        flightFaces[(emphasis.coerceIn(0f, 1f) * FlightSteps).roundToInt()]
+
+    val ShinkansenHero by lazy { flex(weight = 760, width = 110f, roundness = 18f, slant = 0f, opticalSize = 48f) }
+    val TrainHero by lazy { flex(weight = 780, width = 112f, roundness = 75f, slant = 0f, opticalSize = 48f) }
+    val WalkHero by lazy { flex(weight = 680, width = 102f, roundness = 100f, slant = 0f, opticalSize = 48f) }
+    val WalkTime by lazy { flex(weight = 620, width = 100f, roundness = 100f, slant = 0f, opticalSize = 24f) }
+    val CarHero by lazy { flex(weight = 780, width = 108f, roundness = 35f, slant = 0f, opticalSize = 48f) }
+    val MetricPill by lazy { flex(weight = 700, width = 96f, roundness = 65f, slant = 0f, opticalSize = 18f) }
 }

@@ -151,4 +151,36 @@ class IslandGeometryTest {
         assertEquals(18, positions.leadingX)
         assertEquals(230, positions.trailingX)
     }
+
+    @Test fun chargingExitKeepsExistingCompanionOnItsSlotInsteadOfSwappingAcrossCutout() {
+        assertEquals(
+            IslandFeature.Navigation to IslandFeature.Music,
+            preserveChargingCompanionSlot(
+                primary = IslandFeature.Music,
+                companion = IslandFeature.Navigation,
+                previousCompanion = IslandFeature.Music,
+            ),
+        )
+        assertEquals(
+            null,
+            preserveChargingCompanionSlot(
+                primary = IslandFeature.Navigation,
+                companion = IslandFeature.Music,
+                previousCompanion = IslandFeature.Music,
+            ),
+        )
+        assertEquals(
+            null,
+            preserveChargingCompanionSlot(
+                primary = IslandFeature.Music,
+                companion = null,
+                previousCompanion = IslandFeature.Music,
+            ),
+        )
+    }
+
+    @Test fun chargingKeepsCompanionSideWhenPairSidesAreRecorded() {
+        assertEquals(false, compactMainOnLeft(IslandFeature.Charging, IslandFeature.Music, IslandFeature.Music to IslandFeature.Navigation))
+        assertEquals(true, compactMainOnLeft(IslandFeature.Charging, IslandFeature.Music, IslandFeature.Navigation to IslandFeature.Music))
+    }
 }

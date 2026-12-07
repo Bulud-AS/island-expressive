@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.animation.ValueAnimator
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
@@ -389,19 +391,19 @@ internal fun ExpandedClock(
                         if (openIntent != null) {
                             Modifier
                                 .clip(RoundedCornerShape(24.dp))
-                                .clickable(onClickLabel = "時計で開く") { sendNotificationIntent(openIntent) }
+                                .clickable(onClickLabel = stringResource(R.string.open_in_clock)) { sendNotificationIntent(openIntent) }
                         } else Modifier
                     ),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.Center,
             ) {
                 val caption = when {
-                    clock.finished -> "終了"
+                    clock.finished -> stringResource(R.string.end)
                     clock.kind == ClockKind.Stopwatch && lapCount > 0 -> {
                         val latest = lapSplits.lastOrNull()
-                        if (latest != null) "ラップ $lapCount · ${formatCompactSplit(latest)}" else "ラップ $lapCount"
+                        if (latest != null) stringResource(R.string.lap_count_with_split, lapCount, formatCompactSplit(latest)) else stringResource(R.string.lap_count, lapCount)
                     }
-                    else -> clock.kind.label
+                    else -> stringResource(clock.kind.labelRes)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -803,6 +805,7 @@ private fun HeroClockDigits(
 
 private data class ClockPanelAction(val control: ClockControl, val label: String, val onClick: () -> Unit)
 
+@Composable
 private fun clockPanelActions(
     clock: ClockActivity,
     onDemoControl: (ClockControl) -> Unit,
@@ -810,12 +813,12 @@ private fun clockPanelActions(
 ): List<ClockPanelAction> =
     if (clock.demo) clock.demoControls().map { control ->
         val label = when (control) {
-            ClockControl.Pause -> "一時停止"
-            ClockControl.Resume -> if (clock.valueMs == 0L) "開始" else "再開"
-            ClockControl.Stop -> "停止"
-            ClockControl.AddMinute -> "1分追加"
-            ClockControl.Lap -> "ラップ"
-            ClockControl.Reset -> "リセット"
+            ClockControl.Pause -> stringResource(R.string.pause)
+            ClockControl.Resume -> if (clock.valueMs == 0L) stringResource(R.string.start) else stringResource(R.string.resume)
+            ClockControl.Stop -> stringResource(R.string.stop)
+            ClockControl.AddMinute -> stringResource(R.string.add_minute)
+            ClockControl.Lap -> stringResource(R.string.lap)
+            ClockControl.Reset -> stringResource(R.string.reset)
             ClockControl.Other -> ""
         }
         ClockPanelAction(control, label) {
@@ -824,7 +827,16 @@ private fun clockPanelActions(
         }
     } else clock.actions.map { action ->
         val control = clockControlFor(action.label)
-        ClockPanelAction(control, action.label) {
+        val localizedLabel = when (control) {
+            ClockControl.Pause -> stringResource(R.string.pause)
+            ClockControl.Resume -> if (clock.valueMs == 0L) stringResource(R.string.start) else stringResource(R.string.resume)
+            ClockControl.Stop -> stringResource(R.string.stop)
+            ClockControl.AddMinute -> stringResource(R.string.add_minute)
+            ClockControl.Lap -> stringResource(R.string.lap)
+            ClockControl.Reset -> stringResource(R.string.reset)
+            ClockControl.Other -> action.label
+        }
+        ClockPanelAction(control, localizedLabel) {
             onActionTriggered(control)
             sendNotificationIntent(action.intent)
         }

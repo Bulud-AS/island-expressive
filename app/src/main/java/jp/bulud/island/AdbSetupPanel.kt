@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package jp.bulud.island
 
+import androidx.compose.ui.res.stringResource
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -96,7 +98,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (Build.VERSION.SDK_INT < 30) {
-                Text("端末内ADBにはAndroid 11以降が必要です。", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.adb_requires_android_11), style = MaterialTheme.typography.bodyMedium)
                 return@Column
             }
 
@@ -105,13 +107,13 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("ステータスバー連携", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(stringResource(R.string.status_bar_connection), style = MaterialTheme.typography.titleMediumEmphasized)
                 StatusPill(
                     text = when {
-                        island.statusBarConnected -> "連携中"
-                        state.busy -> "接続中"
-                        paired -> "未接続"
-                        else -> "未ペアリング"
+                        island.statusBarConnected -> stringResource(R.string.connected)
+                        state.busy -> stringResource(R.string.connecting)
+                        paired -> stringResource(R.string.not_connected)
+                        else -> stringResource(R.string.not_paired)
                     },
                     active = island.statusBarConnected,
                 )
@@ -124,8 +126,8 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
             when {
                 island.statusBarConnected -> {
                     SegmentedSwitchItem(
-                        title = "ワイヤレスデバッグを自動でオンにする",
-                        description = "Wi-Fi接続中に自動で再連携するため、ワイヤレスデバッグを自動で有効化します",
+                        title = stringResource(R.string.enable_wireless_debugging_automatically),
+                        description = stringResource(R.string.wireless_debugging_when_on_wifi),
                         checked = autoEnableWireless,
                         onCheckedChange = {
                             autoEnableWireless = it
@@ -143,19 +145,19 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                             shapes = ButtonDefaults.shapes(),
                             enabled = !state.busy,
                             modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                        ) { Text("一時的に切断") }
+                        ) { Text(stringResource(R.string.disconnect_temporarily)) }
                         OutlinedButton(
                             onClick = { confirmUnlink = true },
                             shapes = ButtonDefaults.shapes(),
                             enabled = !state.busy,
                             modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                        ) { Text("連携を完全解除") }
+                        ) { Text(stringResource(R.string.unlink)) }
                     }
                 }
 
                 !paired -> {
                     Text(
-                        "ワイヤレスデバッグのペア設定コードを入力",
+                        stringResource(R.string.enter_wireless_pairing_code),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -172,7 +174,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         shapes = ButtonDefaults.shapes(),
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("通知を出して設定を開く") }
+                    ) { Text(stringResource(R.string.notify_and_open_settings)) }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -181,7 +183,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         OutlinedTextField(
                             value = pairingPort,
                             onValueChange = { pairingPort = it.filter(Char::isDigit).take(5) },
-                            label = { Text("ポート") },
+                            label = { Text(stringResource(R.string.port)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             enabled = !state.busy,
@@ -190,7 +192,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         OutlinedTextField(
                             value = pairingCode,
                             onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("6桁コード") },
+                            label = { Text(stringResource(R.string.six_digit_code)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             enabled = !state.busy,
@@ -207,14 +209,14 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         shapes = ButtonDefaults.shapes(),
                         enabled = !state.busy && pairingCode.length == 6 && targetPort in 1..65535,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                    ) { Text("ペアリングして連携") }
+                    ) { Text(stringResource(R.string.pair_and_connect)) }
                 }
 
                 else -> {
                     if (!LocalAdb.isWifiConnected(context)) {
-                        Text("Wi-Fi接続時に自動再連携", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.reconnect_on_wifi), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (wireless == false) {
-                        Text("ワイヤレスデバッグを有効にしてください", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.enable_wireless_debugging), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val connectInteraction = remember { MutableInteractionSource() }
                     val settingsInteraction = remember { MutableInteractionSource() }
@@ -225,23 +227,23 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                             enabled = !state.busy && (connectionPort.isEmpty() || connectionPort.toIntOrNull() in 1..65535),
                             interactionSource = connectInteraction,
                             modifier = Modifier.weight(1f).animateWidth(connectInteraction).heightIn(min = 48.dp),
-                        ) { Text("連携を開始") }
+                        ) { Text(stringResource(R.string.start_connection)) }
                         FilledTonalButton(
                             onClick = { AdbSettings.open(context) },
                             shapes = ButtonDefaults.shapes(),
                             interactionSource = settingsInteraction,
                             modifier = Modifier.animateWidth(settingsInteraction).heightIn(min = 48.dp),
-                        ) { Text("設定を開く") }
+                        ) { Text(stringResource(R.string.open_settings)) }
                     }
                     TextButton(onClick = { showAdvanced = !showAdvanced }, shapes = ButtonDefaults.shapes()) {
-                        Text(if (showAdvanced) "詳細を閉じる" else "ポート指定・再ペアリング")
+                        Text(if (showAdvanced) stringResource(R.string.hide_details) else stringResource(R.string.port_and_repair))
                     }
                     if (showAdvanced) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = connectionPort,
                                 onValueChange = { connectionPort = it.filter(Char::isDigit).take(5) },
-                                label = { Text("接続用ポート（空欄で自動検出）") },
+                                label = { Text(stringResource(R.string.connection_port)) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -251,7 +253,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                                 shapes = ButtonDefaults.shapes(),
                                 enabled = !state.busy,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("連携を完全に解除（鍵と権限を削除）") }
+                            ) { Text(stringResource(R.string.unlink_remove_keys_and_permission)) }
                         }
                     }
                 }
@@ -259,8 +261,8 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
 
             if (paired && (duringOnboarding || showAdvanced)) {
                 SegmentedSwitchItem(
-                    title = "ワイヤレスデバッグを自動でオンにする",
-                    description = "オンにすると、端末内ADBの再接続時に有効化します",
+                    title = stringResource(R.string.enable_wireless_debugging_automatically),
+                    description = stringResource(R.string.enable_wireless_debugging_on_reconnect),
                     checked = autoEnableWireless,
                     onCheckedChange = {
                         autoEnableWireless = it
@@ -274,13 +276,15 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
             if (state.busy) {
                 LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                 TextButton(onClick = {
-                    LocalAdb.cancel()
+                    LocalAdb.cancel(context)
                     context.stopService(Intent(context, LocalAdbService::class.java))
-                }) { Text("中止") }
+                }) { Text(stringResource(R.string.abort)) }
             }
+            val notConnectedText = stringResource(R.string.not_connected)
+            val connectedText = stringResource(R.string.connected)
             if (state.errorType.isNotEmpty()) {
                 Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            } else if (!state.busy && state.message.isNotBlank() && state.message != "未接続" && state.message != "連携中") {
+            } else if (!state.busy && state.message.isNotBlank() && state.message != notConnectedText && state.message != connectedText) {
                 Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -288,17 +292,17 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
     if (confirmUnlink) {
         AlertDialog(
             onDismissRequest = { confirmUnlink = false },
-            title = { Text("ADB連携を完全に解除しますか？") },
-            text = { Text("ステータスバーを復元し、ADBブリッジを停止して認証鍵とWRITE_SECURE_SETTINGS権限を削除します。次回利用時は再ペアリングが必要です。") },
+            title = { Text(stringResource(R.string.confirm_unlink_adb)) },
+            text = { Text(stringResource(R.string.unlink_adb_description)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnlink = false
                     autoEnableWireless = false
                     LocalAdb.unlinkCompletely(context)
-                }) { Text("完全に解除") }
+                }) { Text(stringResource(R.string.confirm_unlink)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmUnlink = false }) { Text("キャンセル") }
+                TextButton(onClick = { confirmUnlink = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

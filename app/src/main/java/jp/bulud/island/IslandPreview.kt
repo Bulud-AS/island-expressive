@@ -57,7 +57,7 @@ internal fun IslandState.forDisplay(): IslandState {
         return displayed.copy(
             artwork = null,
             title = music.title,
-            artist = "サンプル音源",
+            artist = "Sample audio",
             composer = "",
             playing = music.playing,
             local = false,
