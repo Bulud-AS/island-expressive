@@ -149,4 +149,56 @@ class DisplayPolicyTest {
         assertFalse(canSkipOnboarding(OnboardingAdvancedStep, hasTopOverlay = true, connectionsReady = true))
         assertTrue(canSkipOnboarding(OnboardingFinalStep, hasTopOverlay = true, connectionsReady = true))
     }
+
+    @Test fun progressiveStatusBarHidingMatchesLeftAndRightClearance() {
+        // Plenty of room on both sides -> keep clock, wifi, mobile, battery
+        assertEquals(
+            0,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 110f, rightClearanceDp = 130f,
+                showClockSeconds = true, showBatteryPercent = true, hasCellularIcon = true,
+            ),
+        )
+        // Cellular + battery% device: right clearance 100dp overlaps Wi-Fi (<118dp) but clears mobile (94dp)
+        assertEquals(
+            StatusBarControl.FLAG_HIDE_WIFI,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 110f, rightClearanceDp = 100f,
+                showClockSeconds = true, showBatteryPercent = true, hasCellularIcon = true,
+            ),
+        )
+        // Narrower right clearance 80dp overlaps both Wi-Fi and mobile (<94dp) but keeps battery (64dp)
+        assertEquals(
+            StatusBarControl.FLAG_HIDE_WIFI or StatusBarControl.FLAG_HIDE_MOBILE,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 110f, rightClearanceDp = 80f,
+                showClockSeconds = true, showBatteryPercent = true, hasCellularIcon = true,
+            ),
+        )
+        // Wi-Fi-only device (no SIM) with battery% + clock seconds (like M08):
+        // right clearance 99dp keeps both Wi-Fi and battery (wifiThreshold = 88dp)
+        assertEquals(
+            0,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 93f, rightClearanceDp = 99f,
+                showClockSeconds = true, showBatteryPercent = true, hasCellularIcon = false,
+            ),
+        )
+        // Slightly wider Island on Wi-Fi-only device: left 80dp overlaps seconds clock (<88dp), right 75dp overlaps Wi-Fi (<88dp)
+        assertEquals(
+            StatusBarControl.FLAG_HIDE_CLOCK or StatusBarControl.FLAG_HIDE_WIFI,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 80f, rightClearanceDp = 75f,
+                showClockSeconds = true, showBatteryPercent = true, hasCellularIcon = false,
+            ),
+        )
+        // Very wide Island overlaps battery too (<64dp)
+        assertEquals(
+            StatusBarControl.FLAG_HIDE_CLOCK or StatusBarControl.FLAG_HIDE_WIFI or StatusBarControl.FLAG_HIDE_BATTERY,
+            StatusBarControl.overlapHideFlags(
+                leftClearanceDp = 50f, rightClearanceDp = 50f,
+                showClockSeconds = false, showBatteryPercent = true, hasCellularIcon = false,
+            ),
+        )
+    }
 }

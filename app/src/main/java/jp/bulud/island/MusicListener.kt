@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -18,7 +19,25 @@ import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
+
+internal data class NotificationListenerStatus(
+    val permissionGranted: Boolean = false,
+    val connected: Boolean = false,
+    val retryAttempt: Int = 0,
+)
+
+internal fun notificationRebindBackoffMs(attempt: Int): Long = when {
+    attempt <= 0 -> 0L
+    attempt == 1 -> 1_000L
+    attempt == 2 -> 3_000L
+    attempt == 3 -> 8_000L
+    attempt == 4 -> 20_000L
+    attempt == 5 -> 45_000L
+    else -> 60_000L
+}
 
 /** Reads media sessions and supported navigation, clock, call and Wallet notifications. */
 class MusicListener : NotificationListenerService() {
@@ -28,19 +47,108 @@ class MusicListener : NotificationListenerService() {
             private set
         @Volatile private var instance: MusicListener? = null
         internal val isConnected: Boolean get() = instance != null
+        private val statusMutable = MutableStateFlow(NotificationListenerStatus())
+        internal val status: StateFlow<NotificationListenerStatus> = statusMutable
+        private val rebindLock = Any()
+        private val rebindHandler = Handler(Looper.getMainLooper())
+        private var rebindAttempt = 0
+        private var lastRebindAttemptAt = 0L
+        private var lastComponentToggleAt = 0L
         @Volatile private var diagnostic = "sessions=0 selected=none"
         private data class PendingSeek(val token: MediaSession.Token, val position: Long, val startedAt: Long)
         private var pendingSeek: PendingSeek? = null
         fun diagnostics() = diagnostic
-        internal fun hasAccess(context: Context): Boolean =
+        internal fun hasAccess(context: Context): Boolean = runCatching {
             context.getSystemService(NotificationManager::class.java)
                 .isNotificationListenerAccessGranted(ComponentName(context, MusicListener::class.java))
+        }.getOrDefault(false)
+
+        internal fun refreshStatus(context: Context): NotificationListenerStatus {
+            val granted = hasAccess(context)
+            val connected = isConnected
+            val next = NotificationListenerStatus(
+                permissionGranted = granted,
+                connected = connected,
+                retryAttempt = if (connected || !granted) 0 else rebindAttempt,
+            )
+            statusMutable.value = next
+            return next
+        }
 
         internal fun rebindIfGranted(context: Context) {
-            if (isConnected) return
+            ensureConnected(context, forceImmediate = true)
+        }
+
+        internal fun ensureConnected(context: Context, forceImmediate: Boolean = false) {
+            val appCtx = context.applicationContext
+            val granted = hasAccess(appCtx)
+            if (!granted) {
+                synchronized(rebindLock) {
+                    rebindAttempt = 0
+                    lastRebindAttemptAt = 0L
+                }
+                statusMutable.value = NotificationListenerStatus(permissionGranted = false, connected = false, retryAttempt = 0)
+                return
+            }
+            if (isConnected) {
+                synchronized(rebindLock) {
+                    rebindAttempt = 0
+                }
+                statusMutable.value = NotificationListenerStatus(permissionGranted = true, connected = true, retryAttempt = 0)
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            val shouldAttempt: Boolean
+            val attemptNumber: Int
+            val shouldToggleComponent: Boolean
+            synchronized(rebindLock) {
+                val waitMs = if (forceImmediate) 0L else notificationRebindBackoffMs(rebindAttempt)
+                if (!forceImmediate && lastRebindAttemptAt > 0L && now - lastRebindAttemptAt < waitMs) {
+                    shouldAttempt = false
+                    attemptNumber = rebindAttempt
+                    shouldToggleComponent = false
+                } else {
+                    rebindAttempt = (rebindAttempt + 1).coerceAtMost(8)
+                    lastRebindAttemptAt = now
+                    attemptNumber = rebindAttempt
+                    shouldAttempt = true
+                    shouldToggleComponent = attemptNumber >= 3 && (now - lastComponentToggleAt >= 60_000L)
+                    if (shouldToggleComponent) lastComponentToggleAt = now
+                }
+            }
+            statusMutable.value = NotificationListenerStatus(
+                permissionGranted = true,
+                connected = false,
+                retryAttempt = attemptNumber,
+            )
+            if (!shouldAttempt) return
+            val component = ComponentName(appCtx, MusicListener::class.java)
+            if (shouldToggleComponent) {
+                // On OEM ROMs (e.g. MagicOS) a killed listener can stay wedged until toggled.
+                runCatching {
+                    val pm = appCtx.packageManager
+                    pm.setComponentEnabledSetting(
+                        component,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                    pm.setComponentEnabledSetting(
+                        component,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }.onFailure { Log.w("IslandMusicListener", "Component toggle rebind failed", it) }
+            }
             runCatching {
-                if (hasAccess(context)) requestRebind(ComponentName(context, MusicListener::class.java))
+                requestRebind(component)
             }.onFailure { Log.w("IslandMusicListener", "Could not rebind notification listener", it) }
+            val nextDelay = notificationRebindBackoffMs(attemptNumber).coerceAtLeast(1_000L)
+            rebindHandler.removeCallbacksAndMessages(rebindLock)
+            rebindHandler.postDelayed(
+                { if (!isConnected) ensureConnected(appCtx, forceImmediate = false) },
+                rebindLock,
+                nextDelay,
+            )
         }
         internal fun controlCall(call: CallActivity, control: CallControl): Boolean =
             instance?.calls?.perform(call, control) == true
@@ -109,7 +217,7 @@ class MusicListener : NotificationListenerService() {
     private var selectedId: Long? = null
     private var revision = 0L
     private var reconciledAt = 0L
-    private inner class Entry(val controller: MediaController, val rank: Int) {
+    private inner class Entry(val controller: MediaController, var rank: Int) {
         val id = ++nextId
         var metadata = controller.metadata
         var playback = controller.playbackState
@@ -143,6 +251,11 @@ class MusicListener : NotificationListenerService() {
         if (connected) return
         connected = true
         instance = this
+        synchronized(rebindLock) {
+            rebindAttempt = 0
+            rebindHandler.removeCallbacksAndMessages(rebindLock)
+        }
+        statusMutable.value = NotificationListenerStatus(permissionGranted = true, connected = true, retryAttempt = 0)
         IslandService.restoreIfRequested(this)
         LocalAdb.autoConnect(this)
         sessions = getSystemService(MediaSessionManager::class.java)
@@ -269,8 +382,13 @@ class MusicListener : NotificationListenerService() {
         val removed = entries.keys.filter { it !in candidates || it in destroyed }
         removed.forEach { key -> entries.remove(key)?.let { runCatching { it.controller.unregisterCallback(it.callback) } } }
         candidates.entries.forEachIndexed { rank, (token, controller) ->
-            if (token !in entries && token !in destroyed) runCatching {
-                Entry(controller, rank).also { entry -> entries[token] = entry; controller.registerCallback(entry.callback, handler) }
+            val existing = entries[token]
+            if (existing != null) {
+                existing.rank = rank
+            } else if (token !in destroyed) {
+                runCatching {
+                    Entry(controller, rank).also { entry -> entries[token] = entry; controller.registerCallback(entry.callback, handler) }
+                }
             }
         }
         refresh()
@@ -294,10 +412,14 @@ class MusicListener : NotificationListenerService() {
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0).coerceAtLeast(0)
         val isAppleMusic = playback != null && entry?.controller?.packageName == AppleMusicPackage
         val actions = playback?.actions ?: 0L
+        val rawArt = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val scaledArt = scaleArtworkIfNeeded(rawArt, PerformancePreferences.mode.value.maxArtworkPx)
         IslandBus.update { old -> old.copy(
             title = if (entry == null) "" else title.ifBlank { IslandLanguage.text(this, R.string.loading_playback_info) },
             artist = artist, composer = composer,
-            artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            artwork = scaledArt,
             playing = playing,
             position = position(entry?.controller, duration),
             duration = duration, sourcePackage = entry?.controller?.packageName.orEmpty(), mediaRevision = revision,
@@ -310,6 +432,11 @@ class MusicListener : NotificationListenerService() {
     }
     private fun disconnect() {
         connected = false; if (instance === this) instance = null; handler.removeCallbacksAndMessages(null)
+        statusMutable.value = NotificationListenerStatus(
+            permissionGranted = hasAccess(this),
+            connected = false,
+            retryAttempt = rebindAttempt,
+        )
         if (::sessions.isInitialized) runCatching { sessions.removeOnActiveSessionsChangedListener(sessionListener) }
         entries.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
         entries.clear(); notificationTokens.clear(); destroyed.clear(); selectedId = null; current = null

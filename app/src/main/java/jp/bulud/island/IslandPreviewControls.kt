@@ -7,7 +7,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -17,7 +17,18 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
     val context = LocalContext.current
     val current = active ?: IslandPreview()
     val map = current.navigation
+    val sim = current.navigationSimulation
+    val simulating = sim?.running == true && map != null
     fun show(preview: IslandPreview) = onPreview(preview.activeOrNull())
+    fun selectVariant(variant: Int) {
+        if (simulating) {
+            val nextSim = NavigationSimulation(variant = variant, running = true, progress = 0f)
+            val nextNav = NavigationSimulationEngine.buildState(variant, 0f, context)
+            show(current.copy(navigation = nextNav, navigationSimulation = nextSim))
+        } else {
+            show(current.copy(navigation = NavigationParser.demoState(variant, context), navigationSimulation = null))
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -26,7 +37,12 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                 show(current.copy(music = if (enabled) IslandPreview.Music() else null))
             }, 0, 3, Symbols.MusicNote)
             SegmentedSwitchItem(stringResource(R.string.maps), "", map != null, { enabled ->
-                show(current.copy(navigation = if (enabled) NavigationParser.demoState(0, context) else null))
+                show(
+                    current.copy(
+                        navigation = if (enabled) NavigationParser.demoState(0, context) else null,
+                        navigationSimulation = null,
+                    ),
+                )
             }, 1, 3, Symbols.Layers)
             SegmentedSwitchItem(stringResource(R.string.charging), "", current.charging != null, { enabled ->
                 show(current.copy(charging = if (enabled) ChargingBanner(watts = 18.4) else null))
@@ -37,33 +53,79 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsHeading(stringResource(R.string.travel_mode))
-                    val routes = listOf(stringResource(R.string.walking), stringResource(R.string.train), stringResource(R.string.bullet_train), stringResource(R.string.driving), stringResource(R.string.flight))
+                    val routes = listOf(
+                        0 to stringResource(R.string.walking),
+                        1 to stringResource(R.string.train),
+                        7 to stringResource(R.string.bus),
+                        2 to stringResource(R.string.bullet_train),
+                        3 to stringResource(R.string.driving),
+                        4 to stringResource(R.string.flight),
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        routes.forEachIndexed { index, label ->
-                            val selected = index == map.demoVariant ||
-                                (index == 3 && map.demoVariant == 5) || (index == 1 && map.demoVariant == 6)
+                        routes.forEach { (variant, label) ->
+                            val selected = variant == map.demoVariant ||
+                                (variant == 3 && map.demoVariant in listOf(3, 5, 8, 9)) || (variant == 1 && map.demoVariant == 6)
                             FilterChip(
                                 selected = selected,
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(index, context))) },
+                                onClick = { selectVariant(variant) },
                                 label = { Text(label) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
                         }
                     }
                     when (map.demoVariant) {
-                        3, 5 -> {
-                            val roadVariant = if (map.demoVariant == 3) 5 else 3
-                            TextButton(
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(roadVariant, context))) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(if (roadVariant == 5) stringResource(R.string.show_prefectural_sign) else stringResource(R.string.show_national_sign)) }
+                        3, 5, 8, 9 -> {
+                            val roadSigns = listOf(
+                                3 to stringResource(R.string.road_sign_national),
+                                5 to stringResource(R.string.road_sign_prefectural),
+                                8 to stringResource(R.string.road_sign_expressway),
+                                9 to stringResource(R.string.road_sign_toll),
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                roadSigns.forEach { (roadVariant, label) ->
+                                    FilterChip(
+                                        selected = map.demoVariant == roadVariant,
+                                        onClick = { selectVariant(roadVariant) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    )
+                                }
+                            }
                         }
                         1, 6 -> {
                             val trainVariant = if (map.demoVariant == 1) 6 else 1
                             TextButton(
-                                onClick = { show(current.copy(navigation = NavigationParser.demoState(trainVariant, context))) },
+                                onClick = { selectVariant(trainVariant) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text(if (trainVariant == 6) stringResource(R.string.show_subway) else stringResource(R.string.show_yamanote)) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                val baseSim = sim?.takeIf { it.variant == map.demoVariant }
+                                    ?: NavigationSimulation(variant = map.demoVariant, running = false, progress = 0f)
+                                val nextSim = baseSim.toggle()
+                                val nextNav = NavigationSimulationEngine.buildState(nextSim.variant, nextSim.progress, context)
+                                show(current.copy(navigation = nextNav, navigationSimulation = nextSim))
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                if (simulating) stringResource(R.string.stop_route_simulation)
+                                else stringResource(R.string.start_route_simulation),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val nextSim = sim?.takeIf { it.variant == map.demoVariant }?.stepNext()
+                                    ?: NavigationSimulation(variant = map.demoVariant, running = false, progress = 0f)
+                                val nextNav = NavigationSimulationEngine.buildState(nextSim.variant, nextSim.progress, context)
+                                show(current.copy(navigation = nextNav, navigationSimulation = nextSim))
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.next_simulation_step))
                         }
                     }
                 }

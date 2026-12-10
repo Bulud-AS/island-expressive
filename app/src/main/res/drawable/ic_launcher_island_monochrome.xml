@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome theme icon: Island pill + dot + dynamic wave -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M37,47 L56,47 A6.5,6.5 0 0,1 56,60 L37,60 A6.5,6.5 0 0,1 37,47 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71.5,47 A6.5,6.5 0 1,1 71.49,47 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M41.5,50 C42.5,41.5 52,41.5 54.5,55 C55.6,62.5 57.5,66.8 61.8,66.8 C65.8,66.8 67.2,62.2 67.2,54.5" />
+</vector>

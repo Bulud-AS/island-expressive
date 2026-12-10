@@ -4,9 +4,16 @@ package jp.bulud.island
 
 import android.os.Build
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -37,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal data class SettingsDestination(val tab: IslandTab, val design: DesignCategory = DesignCategory.Overview) {
     val title get() = if (tab == IslandTab.Design && design != DesignCategory.Overview) design.label else tab.label
@@ -44,7 +52,22 @@ internal data class SettingsDestination(val tab: IslandTab, val design: DesignCa
 }
 
 @Composable
-private fun SettingsTabIcon(tab: IslandTab) {
+private fun SettingsTabIcon(tab: IslandTab, selected: Boolean) {
+    val reduced = LocalReducedMotion.current
+    val spatialSpec = expressiveSpatialSpec<Float>()
+    val popScale = remember { Animatable(1f) }
+    val popTilt = remember { Animatable(0f) }
+    LaunchedEffect(selected, reduced) {
+        if (selected && !reduced) {
+            popScale.snapTo(0.90f)
+            popTilt.snapTo(if (tab.ordinal % 2 == 0) -7f else 7f)
+            launch { popScale.animateTo(1f, spatialSpec) }
+            launch { popTilt.animateTo(0f, spatialSpec) }
+        } else {
+            popScale.snapTo(1f)
+            popTilt.snapTo(0f)
+        }
+    }
     Icon(
         when (tab) {
             IslandTab.Home -> Symbols.Layers
@@ -52,7 +75,13 @@ private fun SettingsTabIcon(tab: IslandTab) {
             IslandTab.Connect -> Symbols.Bluetooth
             IslandTab.Language -> Symbols.Language
             IslandTab.Debug -> Symbols.Info
-        }, null,
+        },
+        null,
+        Modifier.graphicsLayer {
+            scaleX = popScale.value
+            scaleY = popScale.value
+            rotationZ = popTilt.value
+        },
     )
 }
 
@@ -75,9 +104,10 @@ internal fun SettingsShell(
                 NavigationRail(containerColor = scheme.surfaceContainer, modifier = Modifier.widthIn(min = 110.dp)) {
                     Spacer(Modifier.height(18.dp))
                     for (tab in IslandTab.entries) {
+                        val isSelected = destination.tab == tab
                         NavigationRailItem(
-                            selected = destination.tab == tab, onClick = { onSelect(tab) },
-                            icon = { SettingsTabIcon(tab) }, label = { Text(stringResource(tab.shortLabel)) },
+                            selected = isSelected, onClick = { onSelect(tab) },
+                            icon = { SettingsTabIcon(tab, isSelected) }, label = { Text(stringResource(tab.shortLabel)) },
                         )
                     }
                 }
@@ -108,9 +138,10 @@ internal fun SettingsShell(
                 bottomBar = {
                     if (!wide) NavigationBar(containerColor = scheme.surfaceContainer) {
                         for (tab in IslandTab.entries) {
+                            val isSelected = destination.tab == tab
                             NavigationBarItem(
-                                selected = destination.tab == tab, onClick = { onSelect(tab) },
-                                icon = { SettingsTabIcon(tab) },
+                                selected = isSelected, onClick = { onSelect(tab) },
+                                icon = { SettingsTabIcon(tab, isSelected) },
                                 label = {
                                     Text(
                                         stringResource(tab.shortLabel),

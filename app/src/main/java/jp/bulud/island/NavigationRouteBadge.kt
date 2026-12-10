@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.Normalizer
 
-enum class NavigationRouteKind { Rail, NationalRoad, PrefecturalRoad }
+enum class NavigationRouteKind { Rail, NationalRoad, PrefecturalRoad, Expressway, TollRoad }
 
 data class NavigationRouteBadge(
     val kind: NavigationRouteKind,
@@ -34,6 +34,10 @@ data class NavigationRouteBadge(
 internal object NavigationRouteBadges {
     private data class RailLine(val badge: NavigationRouteBadge, val operator: Regex?)
     private val road = Regex("""(国道|[都道府県]道)\s*([1-9][0-9]{0,2})(?=\s*号|(?:\s|[)）、,・·/]|$))(?!\s*(?:km|m|分|駅))""")
+    private val expresswayCode = Regex("""(?<![A-Za-z0-9])(E[1-9][0-9]?A?|C[1-9]|CA)(?![A-Za-z0-9])""")
+    private val expresswayName = Regex("""([一-龯々ぁ-んァ-ヶA-Za-z0-9]{1,12}(?:高速道路|自動車道|高速|道))""")
+    private val expresswayHint = Regex("""(高速道路|自動車道|首都高|阪神高速|名古屋高速|福岡高速|北九州高速|広島高速|圏央道|外環道|新東名|新名神|東名高速|名神高速|中央道|関越道|東北道|常磐道|東関東道|京葉道路|第三京浜|横浜横須賀道路|Expressway|Highway)""", RegexOption.IGNORE_CASE)
+    private val tollRoadHint = Regex("""([一-龯々ぁ-んァ-ヶA-Za-z0-9]{0,12}(?:有料道路|有料|ターンパイク|アクアライン)|Toll\s*Road)""", RegexOption.IGNORE_CASE)
     private val unnumberedRail = Regex("""(?:^|[\s・·(（「:：])([一-龯々ぁ-んァ-ヶA-Z]{2,16}(?:新幹線|線))(?=$|[\s・·)）」:：]|(?:方面|に乗|で|へ|の))""")
     private val tokyoMetro = Regex("東京メトロ|Tokyo Metro", RegexOption.IGNORE_CASE)
     private val toei = Regex("都営|Toei", RegexOption.IGNORE_CASE)
@@ -105,13 +109,35 @@ internal object NavigationRouteBadges {
     private fun rail(label: String, code: String, color: Long, operator: Regex? = null, square: Boolean = false) =
         RailLine(NavigationRouteBadge(NavigationRouteKind.Rail, label, code, color, square), operator)
 
-    fun findRoad(fields: List<String>): NavigationRouteBadge? = fields.firstNotNullOfOrNull { field ->
-        val matches = road.findAll(Normalizer.normalize(field, Normalizer.Form.NFKC)).map { match ->
-            val (prefix, number) = match.destructured
-            val kind = if (prefix == "国道") NavigationRouteKind.NationalRoad else NavigationRouteKind.PrefecturalRoad
-            NavigationRouteBadge(kind, prefix + number + "号", number)
-        }.distinct().toList()
-        matches.singleOrNull()
+    fun findRoad(fields: List<String>): NavigationRouteBadge? {
+        val normalized = fields.map { Normalizer.normalize(it, Normalizer.Form.NFKC) }
+        normalized.firstNotNullOfOrNull { field ->
+            val matches = road.findAll(field).map { match ->
+                val (prefix, number) = match.destructured
+                val kind = if (prefix == "国道") NavigationRouteKind.NationalRoad else NavigationRouteKind.PrefecturalRoad
+                NavigationRouteBadge(kind, prefix + number + "号", number)
+            }.distinct().toList()
+            if (matches.size > 1) return null
+            matches.singleOrNull()
+        }?.let { return it }
+
+        normalized.firstNotNullOfOrNull { field ->
+            val tollMatch = tollRoadHint.find(field) ?: return@firstNotNullOfOrNull null
+            val label = tollMatch.value.trim().ifBlank { "有料道路" }
+            val code = expresswayCode.find(field)?.groupValues?.get(1) ?: "有料"
+            NavigationRouteBadge(NavigationRouteKind.TollRoad, label, code)
+        }?.let { return it }
+
+        return normalized.firstNotNullOfOrNull { field ->
+            val codeMatch = expresswayCode.find(field)?.groupValues?.get(1)
+            val hasHint = expresswayHint.containsMatchIn(field)
+            if (codeMatch == null && !hasHint) return@firstNotNullOfOrNull null
+            val label = expresswayName.find(field)?.groupValues?.get(1)
+                ?: expresswayHint.find(field)?.value
+                ?: codeMatch
+                ?: "高速道路"
+            NavigationRouteBadge(NavigationRouteKind.Expressway, label, codeMatch ?: "高速")
+        }
     }
 
     fun findRail(fields: List<String>): NavigationRouteBadge? {
@@ -159,26 +185,79 @@ private val prefecturalShield = GenericShape { size, _ ->
     close()
 }
 
-@Composable
-internal fun NavigationRouteMark(badge: NavigationRouteBadge, diameter: Float, expanded: Boolean = false) {
-    val rail = badge.kind == NavigationRouteKind.Rail
-    val glyphFraction = when {
+internal fun navigationRouteGlyphFraction(badge: NavigationRouteBadge, expanded: Boolean): Float {
+    val isHighwaySign = badge.kind == NavigationRouteKind.Expressway || badge.kind == NavigationRouteKind.TollRoad
+    val hasCjk = badge.code.any { it in '\u3040'..'\u9FFF' }
+    return when {
+        isHighwaySign && hasCjk && expanded -> .40f
+        isHighwaySign && hasCjk -> .48f
+        isHighwaySign && expanded && badge.code.length > 2 -> .42f
+        isHighwaySign && expanded -> .48f
+        isHighwaySign && badge.code.length > 2 -> .46f
+        isHighwaySign -> .54f
+        hasCjk && expanded -> .34f
+        hasCjk -> .36f
         expanded && badge.code.length > 2 -> .49f
         expanded && badge.code.length == 2 -> .55f
         expanded -> .61f
         badge.code.length > 2 -> .36f
         else -> .44f
     }
+}
+
+internal fun navigationRouteMarkWidth(
+    badge: NavigationRouteBadge,
+    diameter: Float,
+    expanded: Boolean = false,
+): Float {
+    val isHighwaySign = badge.kind == NavigationRouteKind.Expressway || badge.kind == NavigationRouteKind.TollRoad
+    if (!isHighwaySign) return diameter
+    val hasCjk = badge.code.any { it in '\u3040'..'\u9FFF' }
+    val widthFactor = when {
+        hasCjk && expanded -> 1.32f
+        hasCjk -> 1.48f
+        badge.code.length > 2 && expanded -> 1.24f
+        badge.code.length > 2 -> 1.42f
+        expanded -> 1.12f
+        else -> 1.24f
+    }
+    return diameter * widthFactor
+}
+
+@Composable
+internal fun NavigationRouteMark(badge: NavigationRouteBadge, diameter: Float, expanded: Boolean = false) {
+    val rail = badge.kind == NavigationRouteKind.Rail
+    val isHighwaySign = badge.kind == NavigationRouteKind.Expressway || badge.kind == NavigationRouteKind.TollRoad
+    val glyphFraction = navigationRouteGlyphFraction(badge, expanded)
     // The number is part of the symbol. Size it relative to the shield and expose its full label to TalkBack.
     val fontSize = with(LocalDensity.current) { (diameter * glyphFraction).dp.toSp() }
     val shape = when (badge.kind) {
         NavigationRouteKind.Rail -> if (badge.squareRailMark) RoundedCornerShape(25) else CircleShape
         NavigationRouteKind.NationalRoad -> nationalShield
         NavigationRouteKind.PrefecturalRoad -> prefecturalShield
+        NavigationRouteKind.Expressway, NavigationRouteKind.TollRoad -> RoundedCornerShape(22)
     }
+    val fillColor = when (badge.kind) {
+        NavigationRouteKind.Rail -> Color.White
+        NavigationRouteKind.NationalRoad, NavigationRouteKind.PrefecturalRoad -> Color(0xFF1C63B7)
+        NavigationRouteKind.Expressway -> Color(0xFF007B43)
+        NavigationRouteKind.TollRoad -> Color(0xFF006E54)
+    }
+    val borderColor = when (badge.kind) {
+        NavigationRouteKind.Rail -> Color(badge.lineColor)
+        NavigationRouteKind.Expressway -> Color.White
+        NavigationRouteKind.TollRoad -> Color(0xFFF6C900)
+        NavigationRouteKind.NationalRoad, NavigationRouteKind.PrefecturalRoad -> null
+    }
+    val borderWidth = when {
+        rail -> diameter * .105f
+        isHighwaySign && !expanded -> diameter * .055f
+        else -> diameter * .075f
+    }
+    val boxWidth = navigationRouteMarkWidth(badge, diameter, expanded)
     Box(
-        Modifier.size(diameter.dp).background(if (rail) Color.White else Color(0xFF1C63B7), shape)
-            .then(if (rail) Modifier.border((diameter * .105f).dp, Color(badge.lineColor), shape) else Modifier)
+        Modifier.size(width = boxWidth.dp, height = diameter.dp).background(fillColor, shape)
+            .then(if (borderColor != null) Modifier.border(borderWidth.dp, borderColor, shape) else Modifier)
             .clearAndSetSemantics { contentDescription = badge.label },
         contentAlignment = Alignment.Center,
     ) {

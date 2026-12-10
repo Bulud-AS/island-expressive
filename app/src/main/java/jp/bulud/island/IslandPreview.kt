@@ -5,6 +5,7 @@ import kotlin.math.sin
 data class IslandPreview(
     val charging: ChargingBanner? = null,
     val navigation: NavigationState? = null,
+    val navigationSimulation: NavigationSimulation? = null,
     val music: Music? = null,
     val clocks: List<ClockActivity> = emptyList(),
     val call: CallActivity? = null,

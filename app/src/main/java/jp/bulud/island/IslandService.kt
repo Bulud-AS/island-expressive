@@ -10,6 +10,7 @@ import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.media.session.MediaController
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
@@ -66,6 +67,7 @@ class IslandService : Service() {
     private val applyLatestDisplay = Runnable { refreshDisplay(IslandBus.state.value) }
     private lateinit var statusBar: StatusBarControl
     private var player: MediaPlayer? = null
+    private val visualizerLock = Any()
     private var visualizer: Visualizer? = null
     private var fftJob: Job? = null
     @Volatile private var visualizerUsesRms = false
@@ -74,6 +76,9 @@ class IslandService : Service() {
     @Volatile private var visualizerEstimatedSpeakerCurve = false
     @Volatile private var visualizerRmsMb: Int? = null
     @Volatile private var visualizerRmsStatus = Visualizer.SUCCESS
+    @Volatile private var visualizerFallbackReason = "none"
+    @Volatile private var spectrumAnalysisAllowed = true
+    @Volatile private var screenInteractive = true
     private val captureLock = Any()
     private var projection: MediaProjection? = null
     private var activeProjectionCallback: MediaProjection.Callback? = null
@@ -124,6 +129,7 @@ class IslandService : Service() {
     private var batteryInitialized = false
     private var lastCharging = false
     private var batteryVoltageMillivolts = 0
+    @Volatile private var maxChargingWatts: Double? = null
     private var chargingBannerJob: Job? = null
     private var callScreenReady = false
     private var hideOnLockScreen = false
@@ -133,25 +139,30 @@ class IslandService : Service() {
         getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private fun updateCallScreenReady() {
+        screenInteractive = getSystemService(PowerManager::class.java).isInteractive
         callScreenReady = isScreenReady()
     }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            callScreenReady = intent?.action != Intent.ACTION_SCREEN_OFF && isScreenReady()
+            val action = intent?.action
+            screenInteractive = action != Intent.ACTION_SCREEN_OFF &&
+                getSystemService(PowerManager::class.java).isInteractive
+            callScreenReady = action != Intent.ACTION_SCREEN_OFF && isScreenReady()
             val state = IslandBus.state.value
             if (!callScreenReady && state.bluetoothNotice != null) {
                 IslandBus.update { it.copy(bluetoothNotice = null) }
             } else if (callScreenReady) {
                 bluetoothConnections.onScreenReady()
             }
-            if ((intent?.action == Intent.ACTION_SCREEN_OFF || !callScreenReady) &&
+            if ((action == Intent.ACTION_SCREEN_OFF || !callScreenReady) &&
                 state.nfc?.isWalletPurchase == true
             ) {
                 IslandBus.update { if (it.nfc?.isWalletPurchase == true) it.copy(nfc = null) else it }
             }
-            if (hideOnLockScreen || state.call != null) {
-                refreshDisplay(IslandBus.state.value)
+            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                MusicListener.ensureConnected(this@IslandService)
             }
+            refreshDisplay(IslandBus.state.value)
         }
     }
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -159,6 +170,7 @@ class IslandService : Service() {
             if (intent == null) return
             if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
                 lastCharging = false
+                maxChargingWatts = null
                 chargingBannerJob?.cancel()
                 IslandBus.update { it.copy(charging = false, chargingBanner = null) }
                 return
@@ -166,7 +178,12 @@ class IslandService : Service() {
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
             batteryVoltageMillivolts = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
+            val negotiatedWatts = batteryMaxChargingWatts(
+                intent.getIntExtra("max_charging_current", -1),
+                intent.getIntExtra("max_charging_voltage", -1),
+            )
             val isCharging = plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || (status == BatteryManager.BATTERY_STATUS_FULL && plugged != 0)
+            maxChargingWatts = if (isCharging) negotiatedWatts else null
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
             val percent = if (level >= 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else IslandBus.state.value.batteryLevel
@@ -184,7 +201,14 @@ class IslandService : Service() {
             } else if (startedCharging) {
                 startChargingBanner(percent)
             } else {
-                IslandBus.update { it.copy(charging = true, batteryLevel = percent) }
+                IslandBus.update { state ->
+                    val updatedBanner = if (negotiatedWatts != null && negotiatedWatts > 0.0) {
+                        state.chargingBanner?.copy(watts = negotiatedWatts)
+                    } else {
+                        state.chargingBanner
+                    }
+                    state.copy(charging = true, batteryLevel = percent, chargingBanner = updatedBanner)
+                }
             }
         }
     }
@@ -216,20 +240,24 @@ class IslandService : Service() {
         update: ((ChargingBanner) -> ChargingBanner?) -> Unit,
     ) = coroutineScope {
         val sampling = if (sampleBattery) launch {
-            // Give the fuel gauge time to settle after the power source is connected.
-            delay(1_150L)
+            // Wait 1.5s for USB PD negotiation and fuel gauge to settle before displaying max wattage.
+            delay(ChargingPercentMillis)
             while (isActive) {
-                val voltage = batteryVoltageMillivolts
-                val watts = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val current = getSystemService(BatteryManager::class.java)
-                            .getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-                        batteryChargingWatts(current, voltage)
-                    }.getOrNull()
+                val maxWatts = maxChargingWatts
+                val watts = if (maxWatts != null && maxWatts > 0.0) {
+                    maxWatts
+                } else {
+                    val voltage = batteryVoltageMillivolts
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val current = getSystemService(BatteryManager::class.java)
+                                .getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                            batteryChargingWatts(current, voltage)
+                        }.getOrNull()
+                    }
                 }
-                if (watts != null) {
+                if (watts != null && watts > 0.0) {
                     update { it.copy(watts = watts) }
-                    if (watts > 0.0) break
                 }
                 delay(450L)
             }
@@ -247,6 +275,11 @@ class IslandService : Service() {
         SpectrumPreferences.bind(this)
         AlbumFramePreferences.bind(this)
         PaymentBackgroundPreferences.bind(this)
+        FontStylePreferences.bind(this)
+        IslandMotionPreferences.bind(this)
+        NavigationStylePreferences.bind(this)
+        PerformancePreferences.bind(this)
+        MusicListener.ensureConnected(this)
         val audio = getSystemService(AudioManager::class.java)
         bluetoothConnections.audioAdded(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS), reportConnections = false)
         audio.registerAudioDeviceCallback(audioDevices, main)
@@ -357,9 +390,41 @@ class IslandService : Service() {
             }
         }
         scope.launch {
+            IslandBus.state.map { it.preview?.navigationSimulation?.running == true && it.preview?.navigation != null }
+                .distinctUntilChanged().collectLatest { navSimRunning ->
+                    if (navSimRunning) {
+                        var previous = SystemClock.elapsedRealtime()
+                        while (isActive) {
+                            delay(NavigationSimulation.TickIntervalMs)
+                            val now = SystemClock.elapsedRealtime()
+                            val delta = now - previous
+                            previous = now
+                            IslandBus.update { state ->
+                                val preview = state.preview ?: return@update state
+                                val sim = preview.navigationSimulation ?: return@update state
+                                if (!sim.running || preview.navigation == null) return@update state
+                                val nextSim = sim.advance(delta)
+                                val nextNav = NavigationSimulationEngine.buildState(
+                                    variant = nextSim.variant,
+                                    progress = nextSim.progress,
+                                    context = this@IslandService,
+                                )
+                                state.copy(
+                                    preview = preview.copy(
+                                        navigation = nextNav,
+                                        navigationSimulation = nextSim,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+        scope.launch {
             while (isActive) {
-                if (visualizer != null) withContext(Dispatchers.IO) { refreshSpectrumVolume() }
+                if (visualizer != null && spectrumAnalysisAllowed) withContext(Dispatchers.IO) { refreshSpectrumVolume() }
                 val playback = IslandBus.state.value
+                MusicListener.ensureConnected(this@IslandService)
                 if (hideOnLockScreen && playback.overlay) {
                     // USER_PRESENT can arrive before KeyguardManager reports that the lock screen is gone.
                     val screenReady = isScreenReady()
@@ -369,7 +434,7 @@ class IslandService : Service() {
                         refreshDisplay(IslandBus.state.value)
                     }
                 }
-                if (playback.overlay && playback.playing && !playback.local && !capturing.get() && (visualizerRevision != playback.mediaRevision || (visualizer == null && SystemClock.elapsedRealtime() - lastGlobalAttempt > 10000)) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                if (spectrumAnalysisAllowed && playback.overlay && playback.playing && !playback.local && !capturing.get() && (visualizerRevision != playback.mediaRevision || (visualizer == null && SystemClock.elapsedRealtime() - lastGlobalAttempt > 10000)) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     visualizerRevision = playback.mediaRevision
                     lastGlobalAttempt = SystemClock.elapsedRealtime(); IslandBus.silence(); attachVisualizer(0)
                 }
@@ -512,6 +577,7 @@ class IslandService : Service() {
             foreground()
         }
         if (!DisplayPolicy.enabled(state) || (hideOnLockScreen && !callScreenReady)) {
+            syncAudioAnalysisActive(state, displayState = null, overlayVisible = false)
             removeOverlay()
             statusBar.sync(false)
             return
@@ -522,10 +588,64 @@ class IslandService : Service() {
             display.copy(bluetoothNotice = null)
         } else display
         val visible = DisplayPolicy.show(displayState)
+        syncAudioAnalysisActive(state, displayState = displayState, overlayVisible = visible)
         if (visible) ensureOverlay()
         overlay?.render(displayState, visible)
-        statusBar.sync(visible && overlay != null, hideAll = displayState.nfc == null &&
-            displayState.bluetoothNotice == null && IslandBus.state.value.expanded && overlay?.hasCompanion() != true)
+        syncStatusBar(displayState, visible)
+    }
+
+    private fun syncAudioAnalysisActive(state: IslandState, displayState: IslandState?, overlayVisible: Boolean) {
+        val musicVisible = displayState != null &&
+            displayState.preview?.music == null &&
+            IslandFeature.Music in displayState.activeFeatures().regular
+        val shouldAnalyze = overlayVisible &&
+            screenInteractive &&
+            (!hideOnLockScreen || callScreenReady) &&
+            (state.playing || state.capture) &&
+            musicVisible
+        if (shouldAnalyze == spectrumAnalysisAllowed) return
+        spectrumAnalysisAllowed = shouldAnalyze
+        if (!shouldAnalyze) {
+            fftJob?.cancel()
+            synchronized(visualizerLock) {
+                visualizer?.let { v ->
+                    runCatching { if (v.enabled) v.enabled = false }
+                }
+            }
+            IslandBus.silence()
+        } else if (state.playing && !capturing.get()) {
+            val resumed = synchronized(visualizerLock) {
+                val v = visualizer
+                if (v != null) {
+                    runCatching {
+                        if (!v.enabled) v.enabled = true
+                        v.enabled
+                    }.getOrDefault(false)
+                } else false
+            }
+            if (!resumed && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                main.removeCallbacks(refreshAudioRoute)
+                main.post(refreshAudioRoute)
+            }
+        }
+    }
+    private fun syncStatusBar(displayState: IslandState, visible: Boolean) {
+        val hideAll = displayState.nfc == null &&
+            displayState.bluetoothNotice == null &&
+            IslandBus.state.value.expanded &&
+            overlay?.hasCompanion() != true
+        val overlapFlags = if (visible && !hideAll) overlay?.statusBarOverlapFlags() ?: 0 else 0
+        statusBar.sync(visible && overlay != null, hideAll = hideAll, overlapFlags = overlapFlags)
+    }
+    internal fun syncStatusBarForOverlay() {
+        val state = IslandBus.state.value
+        if (!DisplayPolicy.enabled(state) || (hideOnLockScreen && !callScreenReady)) return
+        val prepared = if (state.call != null && !callScreenReady) state.copy(call = null) else state
+        val display = prepared.forDisplay()
+        val displayState = if (display.nfc != null || display.call?.phase == CallPhase.Ringing) {
+            display.copy(bluetoothNotice = null)
+        } else display
+        syncStatusBar(displayState, DisplayPolicy.show(displayState))
     }
     internal fun onTopOverlayConnectionChanged() {
         refreshDisplay(IslandBus.state.value)
@@ -537,10 +657,18 @@ class IslandService : Service() {
     }
 
     internal fun onLanguageChanged() {
+        FontStylePreferences.refreshLanguage(this)
         IslandBus.update { old ->
-            val navDemo = old.preview?.navigation?.takeIf { it.demo }
+            val preview = old.preview ?: return@update old
+            val navDemo = preview.navigation?.takeIf { it.demo }
+            val sim = preview.navigationSimulation
             if (navDemo != null) {
-                old.copy(preview = old.preview.copy(navigation = NavigationParser.demoState(navDemo.demoVariant, this)))
+                val rebuilt = if (sim != null) {
+                    NavigationSimulationEngine.buildState(sim.variant, sim.progress, this)
+                } else {
+                    NavigationParser.demoState(navDemo.demoVariant, this)
+                }
+                old.copy(preview = preview.copy(navigation = rebuilt))
             } else old
         }
         removeOverlay()
@@ -584,7 +712,12 @@ class IslandService : Service() {
             title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: title
             artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: artist
             composer = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER) ?: artist
-            metadata.embeddedPicture?.let { art = android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            metadata.embeddedPicture?.let {
+                art = scaleArtworkIfNeeded(
+                    android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size),
+                    PerformancePreferences.mode.value.maxArtworkPx,
+                )
+            }
         }
         metadata.release()
         IslandBus.update { it.copy(artwork = art) }
@@ -687,6 +820,24 @@ class IslandService : Service() {
         }
     }
 
+    private suspend fun verifyExternalSeek(
+        controller: MediaController,
+        targetPosition: Long,
+        beforeUpdatedAt: Long,
+        timeoutMs: Long = 450L,
+    ): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            delay(50L)
+            val pb = controller.playbackState ?: continue
+            val currentPos = MusicListener.position(controller, IslandBus.state.value.duration, pb.position)
+            if (kotlin.math.abs(currentPos - targetPosition) <= 2_500L && pb.lastPositionUpdateTime >= beforeUpdatedAt) {
+                return true
+            }
+        }
+        return false
+    }
+
     private suspend fun seekExternal(controller: MediaController, target: IslandState, position: Long) {
         val itemId = controller.playbackState?.activeQueueItemId
         fun stillSelected(): Boolean {
@@ -698,13 +849,15 @@ class IslandService : Service() {
         }
 
         val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
-        val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && mediaCommands.withLock {
+        val beforeUpdatedAt = controller.playbackState?.lastPositionUpdateTime ?: 0L
+        val bridgeApplied = appleMusic && StatusBarControl.hasMediaBridge && mediaCommands.withLock {
             if (!stillSelected()) return
-            withContext(Dispatchers.IO) {
+            val sent = withContext(Dispatchers.IO) {
                 StatusBarControl.controlAppleMusic(controller.sessionToken, "seek", position)
             }
+            sent && verifyExternalSeek(controller, position, beforeUpdatedAt)
         }
-        if (sentByBridge) return
+        if (bridgeApplied) return
         val sent = mediaCommands.withLock {
             if (!stillSelected()) return
             runCatching { controller.transportControls.seekTo(position) }.isSuccess
@@ -724,29 +877,92 @@ class IslandService : Service() {
         sendExternalCommand(controller, if (previous) "previous" else "next")
     }
 
+    private fun isPlaybackCommandSatisfied(
+        controller: MediaController,
+        command: String,
+        beforeState: PlaybackState?,
+        beforeTitle: String?,
+    ): Boolean {
+        val nowState = controller.playbackState ?: return false
+        val nowPlaying = SessionSelection.playing(nowState.state)
+        return when (command) {
+            "play" -> nowPlaying
+            "pause" -> !nowPlaying
+            "next", "previous" -> {
+                val nowTitle = controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+                val queueChanged = beforeState != null &&
+                    nowState.activeQueueItemId != PlaybackState.PLAYBACK_POSITION_UNKNOWN &&
+                    nowState.activeQueueItemId != beforeState.activeQueueItemId
+                val titleChanged = !nowTitle.isNullOrBlank() && nowTitle != beforeTitle
+                val restartedPrevious = command == "previous" &&
+                    (beforeState?.position ?: 0L) >= 3_000L &&
+                    nowState.position in 0L..2_500L &&
+                    nowState.lastPositionUpdateTime > (beforeState?.lastPositionUpdateTime ?: 0L)
+                queueChanged || titleChanged || restartedPrevious
+            }
+            else -> true
+        }
+    }
+
+    private suspend fun verifyPlaybackCommand(
+        controller: MediaController,
+        command: String,
+        beforeState: PlaybackState?,
+        beforeTitle: String?,
+        timeoutMs: Long = 450L,
+    ): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (isPlaybackCommandSatisfied(controller, command, beforeState, beforeTitle)) return true
+            delay(50L)
+        }
+        return isPlaybackCommandSatisfied(controller, command, beforeState, beforeTitle)
+    }
+
     private fun sendExternalCommand(controller: MediaController, requested: String) {
         scope.launch {
             mediaCommands.withLock {
                 if (IslandBus.state.value.local || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
+                val beforeState = controller.playbackState
+                val beforeTitle = controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
                 val command = if (requested != "toggle") requested
-                    else if (SessionSelection.playing(controller.playbackState?.state ?: 0)) "pause"
+                    else if (SessionSelection.playing(beforeState?.state ?: 0)) "pause"
                     else "play"
+                if ((command == "play" || command == "pause") &&
+                    isPlaybackCommandSatisfied(controller, command, beforeState, beforeTitle)
+                ) return@withLock
                 val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
-                val sentByBridge = appleMusic && StatusBarControl.hasMediaBridge && withContext(Dispatchers.IO) {
-                    StatusBarControl.controlAppleMusic(controller.sessionToken, command, 0L)
+                if (appleMusic && StatusBarControl.hasMediaBridge) {
+                    val sentByBridge = withContext(Dispatchers.IO) {
+                        StatusBarControl.controlAppleMusic(controller.sessionToken, command, 0L)
+                    }
+                    if (sentByBridge && verifyPlaybackCommand(controller, command, beforeState, beforeTitle)) {
+                        return@withLock
+                    }
+                    if (MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
+                    if (isPlaybackCommandSatisfied(controller, command, beforeState, beforeTitle)) return@withLock
                 }
-                if (sentByBridge || MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
+                val key = if (appleMusic) when (command) {
+                    "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                    "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    else -> null
+                } else null
+                if (key != null) {
+                    val dispatched = runCatching {
+                        val down = controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                        if (down) controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                        down
+                    }.getOrDefault(false)
+                    if (dispatched && verifyPlaybackCommand(controller, command, beforeState, beforeTitle)) {
+                        return@withLock
+                    }
+                    if (MusicListener.current?.sessionToken != controller.sessionToken) return@withLock
+                    if (isPlaybackCommandSatisfied(controller, command, beforeState, beforeTitle)) return@withLock
+                }
                 runCatching {
-                    val key = if (appleMusic) when (command) {
-                        "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
-                        "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
-                        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-                        else -> null
-                    } else null
-                    if (key != null && controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))) {
-                        controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
-                    } else when (command) {
+                    when (command) {
                         "play" -> controller.transportControls.play()
                         "pause" -> controller.transportControls.pause()
                         "previous" -> controller.transportControls.skipToPrevious()
@@ -790,84 +1006,154 @@ class IslandService : Service() {
         visualizerEstimatedSpeakerCurve = result.third
     }
 
+    private fun releaseVisualizer() {
+        val old: Visualizer?
+        synchronized(visualizerLock) {
+            visualizerGeneration++
+            fftJob?.cancel()
+            fftJob = null
+            old = visualizer
+            visualizer = null
+        }
+        old?.let { v ->
+            runCatching { v.setDataCaptureListener(null, 0, false, false) }
+            runCatching { if (v.enabled) v.enabled = false }
+            runCatching { v.release() }
+        }
+    }
+
     private fun attachVisualizer(session: Int) {
-        val generation = ++visualizerGeneration
-        fftJob?.cancel()
+        releaseVisualizer()
+        val generation = synchronized(visualizerLock) { ++visualizerGeneration }
         val revision = IslandBus.state.value.mediaRevision
-        visualizer?.release(); visualizer = null
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             IslandBus.update { it.copy(source = localizedText(R.string.visualizer_permission_needed), message = localizedText(R.string.allow_audio_to_show_spectrum)) }; return
         }
+        var created: Visualizer? = null
         try {
             scope.launch(Dispatchers.IO) { refreshSpectrumVolume() }
             visualizerRmsMb = null
+            visualizerFallbackReason = "none"
             val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
             val measurement = Visualizer.MeasurementPeakRms()
             var frames = 0; var lastRate = SystemClock.elapsedRealtime()
+            var lastEmitMs = 0L
             var consecutiveRmsErrors = 0
-            visualizer = Visualizer(session).apply {
-                captureSize = Visualizer.getCaptureSizeRange()[1]
-                // Both routes use the same FFT + absolute RMS path. RMS is measured
-                // before normalization; normalized FFT alone loses source dynamics.
-                visualizerUsesRms = setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
-                scalingMode = if (visualizerUsesRms) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
-                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, rate: Int) = Unit
-                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, rate: Int) {
-                        if (fft != null && generation == visualizerGeneration && (session != 0 || revision == IslandBus.state.value.mediaRevision) && IslandBus.state.value.playing && !capturing.get()) {
-                            // Visualizer callbacks arrive on the UI looper. Copy the
-                            // reused buffer and keep blocking effect calls off it.
-                            if (fftJob?.isActive == true) return
-                            val data = fft.copyOf()
-                            fftJob = scope.launch(Dispatchers.IO) {
-                                if (generation != visualizerGeneration) return@launch
-                                visualizerRmsStatus = if (visualizerUsesRms && v != null) {
-                                    runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
-                                } else Visualizer.ERROR_INVALID_OPERATION
-                                val rms = if (visualizerUsesRms && visualizerRmsStatus == Visualizer.SUCCESS) measurement.mRms else null
-                                visualizerRmsMb = rms
-                                val levels = if (visualizerUsesRms && rms == null) {
-                                    // Transient errors right after track switch / Visualizer attach are common;
-                                    // only switch to AS_PLAYED after repeated failures and while disabled so
-                                    // normalized FFT bytes are never decoded as AS_PLAYED.
-                                    if (++consecutiveRmsErrors >= 10 && v != null) {
-                                        val switched = runCatching {
-                                            v.enabled = false
-                                            val ok = v.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS
-                                            v.enabled = true
-                                            ok && v.scalingMode == Visualizer.SCALING_MODE_AS_PLAYED
-                                        }.getOrDefault(false)
-                                        if (switched) visualizerUsesRms = false
-                                    }
-                                    IslandBus.zeroLevels // discard the unmeasured normalized frame
-                                } else {
-                                    consecutiveRmsErrors = 0
-                                    analyzer.visualizer(
-                                        data,
-                                        rate / 1000,
-                                        rms,
-                                        visualizerVolumeDb,
-                                        visualizerSoftwareVolume,
-                                        visualizerEstimatedSpeakerCurve,
-                                    )
-                                }
-                                ensureActive()
-                                if (generation != visualizerGeneration || (session == 0 && revision != IslandBus.state.value.mediaRevision)) return@launch
-                                IslandBus.update { it.copy(levels = levels) }
-                                frames++; val now = SystemClock.elapsedRealtime()
-                                if (now - lastRate >= 1000) {
-                                    val fps = frames * 1000f / (now - lastRate)
-                                    IslandBus.update { it.copy(analysisFps = fps) }
-                                    frames = 0; lastRate = now
-                                }
+            var consecutiveSilentRmsWithFft = 0
+            val sizeRange = Visualizer.getCaptureSizeRange()
+            val desiredSize = PerformancePreferences.mode.value.targetCaptureSize
+                .coerceIn(sizeRange[0], sizeRange[1])
+            val v = Visualizer(session)
+            created = v
+            check(v.setCaptureSize(desiredSize) == Visualizer.SUCCESS) { "setCaptureSize failed" }
+            // Both routes use the same FFT + absolute RMS path. RMS is measured
+            // before normalization; normalized FFT alone loses source dynamics.
+            visualizerUsesRms = v.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
+            val scalingTarget = if (visualizerUsesRms) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
+            v.setScalingMode(scalingTarget)
+            val listenerStatus = v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, rate: Int) = Unit
+                override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, rate: Int) {
+                    if (fft == null || !spectrumAnalysisAllowed || generation != visualizerGeneration ||
+                        (session == 0 && revision != IslandBus.state.value.mediaRevision) ||
+                        !IslandBus.state.value.playing || capturing.get()
+                    ) return
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) return
+                    // Visualizer callbacks arrive on the UI looper. Copy the
+                    // reused buffer and keep blocking effect calls off it.
+                    if (fftJob?.isActive == true) return
+                    lastEmitMs = nowMs
+                    val data = fft.copyOf()
+                    fftJob = scope.launch(Dispatchers.IO) {
+                        if (generation != visualizerGeneration || !spectrumAnalysisAllowed) return@launch
+                        val rmsStatus = synchronized(visualizerLock) {
+                            if (generation != visualizerGeneration || visualizer !== v || v == null) {
+                                Visualizer.ERROR_INVALID_OPERATION
+                            } else if (visualizerUsesRms) {
+                                runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
+                            } else {
+                                Visualizer.ERROR_INVALID_OPERATION
                             }
                         }
+                        visualizerRmsStatus = rmsStatus
+                        val rms = if (visualizerUsesRms && rmsStatus == Visualizer.SUCCESS) measurement.mRms else null
+                        visualizerRmsMb = rms
+                        val silentRmsWithEnergy = visualizerUsesRms && visualizerSoftwareVolume &&
+                            (rms == null || rms <= -9000) && hasFftEnergy(data)
+                        val levels = if (visualizerUsesRms && (rms == null || silentRmsWithEnergy)) {
+                            // Transient errors right after track switch / Visualizer attach are common;
+                            // also handle OEMs (e.g. HONOR / MagicOS built-in speaker DSP) where PeakRms
+                            // stays stuck at -9600 mB while FFT carries live signal energy.
+                            if (rms == null) consecutiveRmsErrors++ else consecutiveSilentRmsWithFft++
+                            if ((consecutiveRmsErrors >= 10 || consecutiveSilentRmsWithFft >= 6) && v != null) {
+                                val reason = if (consecutiveSilentRmsWithFft >= 6) "silent_rms_speaker" else "rms_error"
+                                val switched = synchronized(visualizerLock) {
+                                    if (generation != visualizerGeneration || visualizer !== v) false
+                                    else runCatching {
+                                        v.enabled = false
+                                        val ok = v.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS
+                                        v.enabled = spectrumAnalysisAllowed
+                                        ok && v.scalingMode == Visualizer.SCALING_MODE_AS_PLAYED
+                                    }.getOrDefault(false)
+                                }
+                                if (switched) {
+                                    visualizerUsesRms = false
+                                    visualizerFallbackReason = reason
+                                }
+                            }
+                            IslandBus.zeroLevels // discard the unmeasured normalized frame
+                        } else {
+                            consecutiveRmsErrors = 0
+                            consecutiveSilentRmsWithFft = 0
+                            analyzer.visualizer(
+                                data,
+                                rate / 1000,
+                                rms,
+                                visualizerVolumeDb,
+                                visualizerSoftwareVolume,
+                                visualizerEstimatedSpeakerCurve,
+                            )
+                        }
+                        ensureActive()
+                        if (generation != visualizerGeneration || !spectrumAnalysisAllowed ||
+                            (session == 0 && revision != IslandBus.state.value.mediaRevision)
+                        ) return@launch
+                        IslandBus.updateLevels(levels)
+                        frames++; val now = SystemClock.elapsedRealtime()
+                        if (now - lastRate >= 1000) {
+                            val fps = frames * 1000f / (now - lastRate)
+                            IslandBus.updateAnalysisFps(fps)
+                            frames = 0; lastRate = now
+                        }
                     }
-                }, Visualizer.getMaxCaptureRate(), false, true)
-                enabled = true
+                }
+            }, Visualizer.getMaxCaptureRate(), false, true)
+            check(listenerStatus == Visualizer.SUCCESS) { "setDataCaptureListener failed: $listenerStatus" }
+            val enableTarget = spectrumAnalysisAllowed
+            if (enableTarget) {
+                check(v.setEnabled(true) == Visualizer.SUCCESS) { "setEnabled failed" }
             }
+            val installed = synchronized(visualizerLock) {
+                if (generation == visualizerGeneration) {
+                    visualizer = v
+                    true
+                } else false
+            }
+            if (!installed) {
+                runCatching { v.setDataCaptureListener(null, 0, false, false) }
+                runCatching { if (v.enabled) v.enabled = false }
+                runCatching { v.release() }
+                return
+            }
+            created = null
             IslandBus.update { it.copy(source = if (session == 0) localizedText(R.string.output_fft) else localizedText(R.string.session_fft), message = "") }
         } catch (_: Exception) {
+            created?.let { v ->
+                runCatching { v.setDataCaptureListener(null, 0, false, false) }
+                runCatching { if (v.enabled) v.enabled = false }
+                runCatching { v.release() }
+            }
             IslandBus.update { it.copy(source = localizedText(R.string.analysis_unavailable), message = localizedText(R.string.session_analysis_unavailable)) }
         }
     }
@@ -921,7 +1207,7 @@ class IslandService : Service() {
                 val analyzer = SpectrumAnalyzer(range = { SpectrumPreferences.options.value.range })
                 val ring = ShortArray(4096); val pcm = ShortArray(4096); val hop = ShortArray(800)
                 try {
-                    var offset = 0; var written = 0; var filled = 0; var frames = 0; var lastRate = SystemClock.elapsedRealtime()
+                    var offset = 0; var written = 0; var filled = 0; var frames = 0; var lastRate = SystemClock.elapsedRealtime(); var lastEmitMs = 0L
                     while (capturing.get() && captureGeneration == sessionGen && !Thread.currentThread().isInterrupted) {
                         val count = audio.read(hop, offset, hop.size - offset, AudioRecord.READ_BLOCKING)
                         if (count <= 0) {
@@ -934,16 +1220,21 @@ class IslandService : Service() {
                             for (sample in hop) { ring[written] = sample; written = (written + 1) and 4095 }
                             filled = minOf(4096, filled + hop.size)
                             offset = 0
-                            if (filled < 4096) continue
+                            if (filled < 4096 || !spectrumAnalysisAllowed) continue
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) continue
+                            lastEmitMs = nowMs
                             System.arraycopy(ring, written, pcm, 0, 4096 - written)
                             System.arraycopy(ring, 0, pcm, 4096 - written, written)
                             val levels = analyzer.pcm(pcm, 48000)
-                            if (capturing.get() && captureGeneration == sessionGen) IslandBus.update { it.copy(levels = levels) }
+                            if (capturing.get() && captureGeneration == sessionGen && spectrumAnalysisAllowed) {
+                                IslandBus.updateLevels(levels)
+                            }
                             frames++
                             val now = SystemClock.elapsedRealtime()
                             if (now - lastRate >= 1000) {
                                 val fps = frames * 1000f / (now - lastRate)
-                                if (capturing.get() && captureGeneration == sessionGen) IslandBus.update { it.copy(analysisFps = fps) }
+                                if (capturing.get() && captureGeneration == sessionGen) IslandBus.updateAnalysisFps(fps)
                                 frames = 0; lastRate = now
                             }
                         }
@@ -996,33 +1287,35 @@ class IslandService : Service() {
             oldProjection = projection; projection = null
             oldCallback = activeProjectionCallback; activeProjectionCallback = null
         }
-        // Stopping AudioRecord unblocks any in-flight READ_BLOCKING call so the worker exits cleanly before release.
-        oldRecord?.let { runCatching { it.stop() } }
-        if (oldThread != null && oldThread !== Thread.currentThread()) {
-            oldThread.interrupt()
-            runCatching { oldThread.join(400L) }
+        // Stop AudioRecord and release resources asynchronously off the main thread to avoid UI frame drops.
+        scope.launch(Dispatchers.IO) {
+            oldRecord?.let { runCatching { it.stop() } }
+            if (oldThread != null && oldThread !== Thread.currentThread()) {
+                oldThread.interrupt()
+                runCatching { oldThread.join(600L) }
+            }
+            if (oldRecord != null && oldReleased.compareAndSet(false, true)) {
+                runCatching { oldRecord.release() }
+            }
+            oldProjection?.let { token ->
+                oldCallback?.let { runCatching { token.unregisterCallback(it) } }
+                runCatching { token.stop() }
+            }
         }
-        if (oldRecord != null && oldReleased.compareAndSet(false, true)) {
-            runCatching { oldRecord.release() }
-        }
-        oldProjection?.let { token ->
-            oldCallback?.let { runCatching { token.unregisterCallback(it) } }
-            runCatching { token.stop() }
-        }
-        IslandBus.update { it.copy(capture = false, source = if (player != null) it.source else localizedText(R.string.idle), levels = List(9) { 0f }) }
+        IslandBus.silence()
+        IslandBus.update { it.copy(capture = false, source = if (player != null) it.source else localizedText(R.string.idle)) }
         foreground()
         return true
     }
 
     private fun releasePlayer() {
-        visualizerGeneration++
-        fftJob?.cancel()
-        visualizer?.let { runCatching { it.release() } }; visualizer = null
+        releaseVisualizer()
         player?.let { runCatching { it.release() } }; player = null
         localSession?.release(); localSession = null
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }; focus = null
+        IslandBus.silence()
         IslandBus.update {
-            it.copy(playing = false, sourcePackage = if (it.local) "" else it.sourcePackage, levels = List(9) { 0f })
+            it.copy(playing = false, sourcePackage = if (it.local) "" else it.sourcePackage)
         }
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1069,13 +1362,13 @@ class IslandService : Service() {
         }.ifEmpty { "off" })
         val map = displayed.navigation
         writer.println("mapActive=${map.active} mapSource=${map.packageName} mapDemo=${map.demo} mapReading=${map.compactPrimary} mapDetail=${map.compactSecondary}")
-        writer.println("positionMs=${state.position} source=${state.source} analysisFps=${state.analysisFps}")
-        writer.println("levels=" + state.levels.joinToString(",") { "%.3f".format(java.util.Locale.ROOT, it) })
+        writer.println("positionMs=${state.position} source=${state.source} analysisFps=${IslandBus.analysisFps.value} analysisAllowed=$spectrumAnalysisAllowed perfMode=${PerformancePreferences.mode.value.id}")
+        writer.println("levels=" + IslandBus.levels.value.joinToString(",") { "%.3f".format(java.util.Locale.ROOT, it) })
         writer.println(overlay?.diagnostics() ?: "overlay=off")
         writer.println("sourceAppForeground=" + PlaybackMath.hideForSource(state.sourcePackage, state.foregroundPackage) + " canSeek=${state.canSeek}")
         writer.println("foreground=${state.foregroundPackage} source=${state.sourcePackage}")
-        writer.println("statusBarLatencyMs=${StatusBarControl.latencyMs}")
-        writer.println("fftScaling=${if (visualizerUsesRms) "normalized+absoluteRms" else "asPlayed"} localAdbBusy=${LocalAdb.state.value.busy} localAdbError=${LocalAdb.state.value.errorType}")
+        writer.println("statusBarLatencyMs=${StatusBarControl.latencyMs} statusBarDesired=${StatusBarControl.desired}")
+        writer.println("fftScaling=${if (visualizerUsesRms) "normalized+absoluteRms" else "asPlayed"} fftFallback=$visualizerFallbackReason localAdbBusy=${LocalAdb.state.value.busy} localAdbError=${LocalAdb.state.value.errorType}")
         writer.println("fftRmsMb=$visualizerRmsMb fftRmsStatus=$visualizerRmsStatus outputVolumeDb=$visualizerVolumeDb")
         writer.println("paymentForeground=${DisplayPolicy.paymentForeground(state.foregroundPackage)}")
         writer.println("${MusicListener.diagnostics()} foregroundEventTime=${IslandBus.foregroundEventTime}")

@@ -492,6 +492,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             } else {
                 syncInputFrame(width = targetWidth().toFloat(), height = newHeight.toFloat(), center = targetCenter())
             }
+            IslandService.current?.syncStatusBarForOverlay()
         } else {
             val origin = opening?.let { if (feature == it.badge.feature) it.badge else it.main }
             expand(true, reason, from = origin, opening = opening)
@@ -546,7 +547,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             preview = IslandBus.state.value.preview?.let { p -> p.copy(music = p.music?.copy(position = 0L)) },
         ),
     )
-    private var audioLevels by mutableStateOf(IslandBus.state.value.levels)
+    private var previewAudioLevels by mutableStateOf(IslandBus.zeroLevels)
     private var playbackPosition by mutableLongStateOf(IslandBus.state.value.position)
     private var regularReappearRevision by mutableIntStateOf(0)
     private var companionReappearTarget by mutableStateOf<IslandFeature?>(null)
@@ -766,10 +767,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             IslandFeature.Navigation -> {
                 val nav = state.navigation
                 val text = if (nav.demo) nav.compactReading else localizeNavigationText(context, nav.compactReading, compact = true)
-                compactTextWidth(text.ifBlank { IslandLanguage.text(context, R.string.route) }, CompactNavPrimaryStyle)
+                val fontOptions = FontStylePreferences.options.value
+                compactTextWidth(text.ifBlank { IslandLanguage.text(context, R.string.route) }, CompactNavPrimaryStyle.copy(fontFamily = IslandActivityFonts.compactNavigation(fontOptions, nav.transportMode)))
             }
             IslandFeature.Call -> state.call?.let {
-                compactTextWidth(it.localizedReading(context, android.os.SystemClock.elapsedRealtime(), secondary = true), CompactNavPrimaryStyle)
+                val fontOptions = FontStylePreferences.options.value
+                compactTextWidth(it.localizedReading(context, android.os.SystemClock.elapsedRealtime(), secondary = true), CompactNavPrimaryStyle.copy(fontFamily = IslandActivityFonts.callReadout(fontOptions)))
                     .coerceAtMost(68f)
             } ?: 0f
             else -> compactClockReadingWidth(clock(feature), CompactClockStyle)
@@ -828,9 +831,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
             IslandFeature.Navigation -> {
                 val nav = s.navigation
+                val fontOptions = FontStylePreferences.options.value
+                val navFont = IslandActivityFonts.compactNavigation(fontOptions, nav.transportMode)
                 val detail = if (nav.demo) nav.compactDetail else localizeNavigationText(context, nav.compactDetail, compact = true)
                 val primaryText = if (nav.demo) nav.compactReading else localizeNavigationText(context, nav.compactReading, compact = true)
-                val main = compactTextWidth(primaryText.ifBlank { IslandLanguage.text(context, R.string.route) }, if (detail.isBlank()) CompactNavSingleStyle else CompactNavPrimaryStyle)
+                val main = compactTextWidth(primaryText.ifBlank { IslandLanguage.text(context, R.string.route) }, (if (detail.isBlank()) CompactNavSingleStyle else CompactNavPrimaryStyle).copy(fontFamily = navFont))
                 val second = compactTextWidth(detail, CompactNavSecondaryStyle)
                 navigationIconWidthDp(nav, height) + padding to max(main, second) + padding
             }
@@ -839,6 +844,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
             IslandFeature.Call -> {
                 val call = s.call
+                val fontOptions = FontStylePreferences.options.value
                 val now = android.os.SystemClock.elapsedRealtime()
                 val reading = when {
                     call == null -> ""
@@ -847,7 +853,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     call.phase == CallPhase.RingingEnded -> call.caller.ifBlank { IslandLanguage.text(context, CallPhase.Ringing.labelRes) }
                     else -> call.localizedReading(context, now)
                 }
-                callCompactIconSizeDp(height) + padding to compactTextWidth(reading, CompactClockStyle).coerceAtMost(108f) + padding
+                callCompactIconSizeDp(height) + padding to compactTextWidth(reading, CompactClockStyle.copy(fontFamily = IslandActivityFonts.callReadout(fontOptions))).coerceAtMost(108f) + padding
             }
             else -> {
                 val musicSize = musicCompactContentSize(height)
@@ -936,7 +942,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         return compactTextWidth(clock.text(now), compactClockReadingStyle(style, clock.needsEmphasizedReading(now)))
     }
 
-    private fun chargingTextStyle(height: Float) = IslandTypography.titleSmall.copy(
+    private fun chargingTextStyle(
+        height: Float,
+        fontOptions: FontStyleOptions = FontStylePreferences.options.value,
+    ) = IslandTypography.titleSmall.copy(
+        fontFamily = IslandActivityFonts.charging(fontOptions),
         fontSize = (height * 0.67f).coerceIn(9f, 14f).sp,
         fontWeight = FontWeight.Bold,
         fontFeatureSettings = "tnum",
@@ -956,9 +966,16 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         routeBadge?.takeIf { height >= 24f && it.code.isNotBlank() }
     private fun navLeadSizeDp(nav: NavigationState, height: Float) =
         if (nav.compactRouteBadge(height) != null) (height * .72f).coerceIn(18f, 26f) else navigationTransportSizeDp(height)
-    private fun navigationIconWidthDp(nav: NavigationState, height: Float): Float =
-        navLeadSizeDp(nav, height) +
+    private fun navigationIconWidthDp(nav: NavigationState, height: Float): Float {
+        val badge = nav.compactRouteBadge(height)
+        val leadWidth = if (badge != null) {
+            navigationRouteMarkWidth(badge, navLeadSizeDp(nav, height))
+        } else {
+            navLeadSizeDp(nav, height)
+        }
+        return leadWidth +
             if (nav.maneuver.directionLabel != null) NavigationIconGapDp + navigationDirectionSizeDp(height) else 0f
+    }
     private fun expandedFrame(): CompactFrame {
         val screen = screenWidth() / density
         val center = cutout?.exactCenterX()?.div(density) ?: screen / 2f
@@ -1021,7 +1038,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val frame = if (expanded) expandedFrame() else compactFrame()
         return frame.center * density - screenWidth() / 2f
     }
-    private fun drawGeometry(value: Geometry) { drawnWidth = value.width; drawnHeight = value.height; morph = value.morph.coerceIn(0f, 1f); drawnCenter = value.center }
+    private fun drawGeometry(value: Geometry) {
+        drawnWidth = value.width.coerceAtLeast(1f)
+        drawnHeight = value.height.coerceAtLeast(1f)
+        morph = value.morph.coerceIn(0f, 1f)
+        drawnCenter = value.center
+    }
     private fun statusBarHeightPx(): Int {
         @Suppress("DiscouragedApi")
         val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
@@ -1089,6 +1111,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         params.x = 0
         if (attached) wm.updateViewLayout(view, params)
         syncInputFrame(force = true)
+        IslandService.current?.syncStatusBarForOverlay()
     }
     private fun expand(
         value: Boolean,
@@ -1127,9 +1150,17 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val target = Geometry(width.toFloat(), height.toFloat(), if (expanded) 1f else 0f, targetCenter())
         val closingStack = !entering && !opening && !expanded && morph > 0f && stackedCompanion() != null
         val duration = if (closingStack) 280 else if (entering) 260 else if (opening) 300 else 240
-        val easing = if (closingStack) CubicBezierEasing(0.30f, 0f, 0.50f, 1f)
-            else CubicBezierEasing(0.2f, 0f, 0f, 1f)
-        val spatialMotion = if (!expanded && state.chargingBanner != null) chargingGeometryMotion else tween(duration, easing = easing)
+        val motionOptions = IslandMotionPreferences.options.value
+        val slot = if (opening || entering) IslandMotionSlot.IslandOpen else IslandMotionSlot.IslandClose
+        val activeCurve = motionOptions.configFor(slot)
+        val spatialMotion: FiniteAnimationSpec<Geometry> = if (!expanded && state.chargingBanner != null) {
+            motionOptions.configFor(IslandMotionSlot.ActivityTransition).toSpatialSpec(baseDurationMs = 260)
+        } else if (closingStack && !motionOptions.isSlotCustomized(IslandMotionSlot.IslandClose)) {
+            tween(duration, easing = CubicBezierEasing(0.30f, 0f, 0.50f, 1f))
+        } else {
+            activeCurve.toSpatialSpec(baseDurationMs = duration)
+        }
+        val topSpec: FiniteAnimationSpec<Float> = activeCurve.toSpatialSpec(baseDurationMs = duration)
         val start = from?.let {
             Geometry(it.bounds.width, it.bounds.height, it.expansion, it.bounds.center.x - screenW / 2f)
         }
@@ -1138,7 +1169,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             drawnTop = from.bounds.top
         }
         val initialTop = drawnTop
-        val neededHeight = visualWindowHeight(max(height, oldHeight.roundToInt()))
+        val baseNeededHeight = visualWindowHeight(max(height, oldHeight.roundToInt()))
+        val neededHeight = if (activeCurve.hasPossibleOvershoot()) {
+            (baseNeededHeight * 1.18f).roundToInt()
+        } else {
+            baseNeededHeight
+        }
         if (params.width != screenW || params.x != 0 || params.height < neededHeight) {
             params.x = 0
             params.width = screenW
@@ -1164,7 +1200,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 motion.snapTo(target)
             } else {
                 if (initialTop != 0f) launch {
-                    animate(initialTop, 0f, animationSpec = tween(duration, easing = easing)) { top, _ ->
+                    animate(initialTop, 0f, animationSpec = topSpec) { top, _ ->
                         if (request == generation) drawnTop = top
                     }
                 }
@@ -1315,7 +1351,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         } else null
         val callNeighbor = placedCallNeighbor
         if (display.preview == null) preferredPreview = null
-        audioLevels = display.levels
+        if (display.preview?.music != null) previewAudioLevels = display.levels
+        else if (previewAudioLevels !== IslandBus.zeroLevels) previewAudioLevels = IslandBus.zeroLevels
         playbackPosition = display.position
         state = display.copy(
             position = 0L,
@@ -1425,6 +1462,59 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private fun compactCallNeighbor(feature: IslandFeature?, includeCompanion: Boolean = false): IslandPlacement {
         val frame = compactFrame(feature, includeCompanion)
         return IslandPlacement(feature, Rect(px(frame.left).toFloat(), 0f, px(frame.right).toFloat(), px(compactHeightDp()).toFloat()), 0f)
+    }
+    fun statusBarOverlapFlags(): Int {
+        if (!shown) return 0
+        if (params.y >= statusBarHeightPx()) return 0
+        val screen = screenWidth() / density
+        if (screen <= 0f) return 0
+        if (state.nfc != null || state.bluetoothNotice != null) {
+            val notice = state.nfc
+            val options = if (notice != null && (notice.isWalletPurchase || notice.demo)) {
+                PaymentIslandOptions.from(prefs)
+            } else {
+                PaymentIslandOptions()
+            }
+            val camera = cutout
+            val anchorX = preferredCenterDp(screen) * density
+            val anchorY = camera?.let { it.exactCenterY() - overlayWindowTopPx } ?: (regularTopInsetPx + px(compactHeightDp()) / 2f)
+            val placement = resolvePaymentPlacement(
+                options = options,
+                screenWidthPx = screenWidthPx,
+                maxWidthPx = screenWidthPx,
+                maxHeightPx = params.height.coerceAtLeast(px(200f)),
+                density = density,
+                anchorXPx = anchorX,
+                anchorYPx = anchorY,
+                windowTopPx = overlayWindowTopPx,
+                baseTopOffsetPx = regularTopInsetPx,
+                compactHeightPx = px(compactHeightDp()),
+                cameraGapPx = px(CompactCameraGapDp),
+                cameraLeftPx = camera?.left,
+                cameraTopPx = camera?.top,
+                cameraRightPx = camera?.right,
+                cameraBottomPx = camera?.bottom,
+            )
+            val leftDp = ((placement.centerXPx - placement.sidePx / 2f) / density).coerceIn(0f, screen)
+            val rightDp = ((placement.centerXPx + placement.sidePx / 2f) / density).coerceIn(0f, screen)
+            return StatusBarControl.overlapHideFlagsFor(context, leftDp, screen - rightDp)
+        }
+        val frame = if (expanded) {
+            val stacked = stackedCompanion() ?: return 0
+            compactFrame(stacked, includeCompanion = false)
+        } else {
+            compactFrame()
+        }
+        var minLeft = min(frame.left, frame.detached?.left ?: frame.left)
+        var maxRight = max(frame.right, frame.detached?.right ?: frame.right)
+        if (!expanded && frame.detached == null && companionFeature() != null) {
+            val comp = companionBounds(px(frame.width).toFloat(), px(compactHeightDp()).toFloat(), frame.center * density - screenWidthPx / 2f, frame)
+            if (comp != null) {
+                minLeft = min(minLeft, comp.left / density)
+                maxRight = max(maxRight, comp.right / density)
+            }
+        }
+        return StatusBarControl.overlapHideFlagsFor(context, minLeft.coerceIn(0f, screen), screen - maxRight.coerceIn(0f, screen))
     }
     fun diagnostics(): String {
         val slot = companionSlot(drawnWidth, drawnHeight, drawnCenter)
@@ -1621,7 +1711,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 regularReappear.snapTo(1f)
             } else {
                 regularReappear.snapTo(0f)
-                regularReappear.animateTo(1f, spring(dampingRatio = 0.63f, stiffness = 470f))
+                val transitionSpec = IslandMotionPreferences.options.value
+                    .configFor(IslandMotionSlot.ActivityTransition)
+                    .toSpatialSpec<Float>(baseDurationMs = 260, reduced = reduced)
+                regularReappear.animateTo(1f, transitionSpec)
             }
         }
         LaunchedEffect(remoteCall?.key, remoteCall?.visibleUntilMs, motionAllowed) {
@@ -1650,7 +1743,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 val remaining = (expiry - android.os.SystemClock.elapsedRealtime() - 16L).coerceIn(1L, exitWindow - 16L)
                 ringingExit.animateTo(0f, tween(remaining.toInt(), easing = LinearEasing))
             } else if (restoringAfterRinging && ringingExit.value < 1f) {
-                ringingExit.animateTo(1f, spring(dampingRatio = 0.63f, stiffness = 470f))
+                val transitionSpec = IslandMotionPreferences.options.value
+                    .configFor(IslandMotionSlot.ActivityTransition)
+                    .toSpatialSpec<Float>(baseDurationMs = 260, reduced = reduced)
+                ringingExit.animateTo(1f, transitionSpec)
                 restoringAfterRinging = false
             } else {
                 ringingExit.snapTo(1f)
@@ -1846,7 +1942,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             callArrival.snapTo(1f)
             if (incoming != null && animateSwap) {
                 callArrival.animateTo(1.045f, tween(105, easing = LinearOutSlowInEasing))
-                callArrival.animateTo(1f, spring(dampingRatio = .75f, stiffness = 430f))
+                val transitionSpec = IslandMotionPreferences.options.value
+                    .configFor(IslandMotionSlot.ActivityTransition)
+                    .toSpatialSpec<Float>(baseDurationMs = 280, reduced = reduced)
+                callArrival.animateTo(1f, transitionSpec)
             }
         }
         LaunchedEffect(callExit, callExpiry, animateSwap) {
@@ -1965,6 +2064,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val animSpectrumStart = animateColorAsState(albumPalette?.spectrumStart ?: baseColors.primary, colorSpec, label = "spectrumStart")
         val animSpectrumEnd = animateColorAsState(albumPalette?.spectrumEnd ?: baseColors.tertiary, colorSpec, label = "spectrumEnd")
         val albumFrame by AlbumFramePreferences.options.collectAsState()
+        val fontOptions by FontStylePreferences.options.collectAsState()
+        LaunchedEffect(fontOptions) {
+            if (shown && !expanded) {
+                animateSize(targetWidth(), targetHeight(), drawnWidth, drawnHeight, opening = targetWidth() > drawnWidth)
+            }
+        }
         val sharedSpinAngle = rememberAlbumSpinAngle(albumFrame, state.playing, reduced)
         MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), typography = IslandTypography) {
             @Composable
@@ -2035,7 +2140,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 }
             }
 
-            val auroraEnabled = remember(version) { prefs.getBoolean("aurora_bg", false) }
+            val perfMode by PerformancePreferences.mode.collectAsState()
+            val auroraEnabled = remember(version, perfMode) {
+                perfMode.allowAurora && prefs.getBoolean("aurora_bg", false)
+            }
             val baseExpandedPx = remember(version) { px(musicPanelHeightDp()).toFloat() }
             val auroraPhaseState = if (auroraEnabled && !reduced && expandedInMotion && !charging) {
                 rememberInfiniteTransition(label = "aurora").animateFloat(
@@ -2165,7 +2273,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             }
                     }
                     }) {
-                        val motionBlur = if (blurEffects.isEmpty()) Modifier else Modifier.graphicsLayer {
+                        val motionBlur = if (!perfMode.allowBlur || blurEffects.isEmpty()) Modifier else Modifier.graphicsLayer {
                             val amount = when {
                                 !animateSwap -> 0f
                                 panel == IslandFeature.Charging -> sin(PI * chargingVisibility.coerceIn(0f, 1f)).toFloat()
@@ -2551,7 +2659,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         LaunchedEffect(reappearTrigger, animateReappear) {
             if (reappearTrigger > 0 && animateReappear) {
                 reappear.snapTo(0f)
-                reappear.animateTo(1f, spring(dampingRatio = 0.63f, stiffness = 470f))
+                val transitionSpec = IslandMotionPreferences.options.value
+                    .configFor(IslandMotionSlot.ActivityTransition)
+                    .toSpatialSpec<Float>(baseDurationMs = 240, reduced = false)
+                reappear.animateTo(1f, transitionSpec)
                 if (companionReappearTarget == feature) companionReappearTarget = null
             } else {
                 reappear.snapTo(1f)
@@ -2645,9 +2756,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             CompactMapPinIcon(nav, Modifier.size(icon))
                         }
                         if (showReading) {
+                            val fontOptions by FontStylePreferences.options.collectAsState()
                             val navText = if (nav.demo) nav.compactReading else localizeNavigationText(LocalContext.current, nav.compactReading, compact = true)
                             Text(
-                                navText.ifBlank { stringResource(R.string.route) }, style = CompactNavPrimaryStyle, color = Color.White,
+                                navText.ifBlank { stringResource(R.string.route) },
+                                style = CompactNavPrimaryStyle.copy(fontFamily = IslandActivityFonts.compactNavigation(fontOptions, nav.transportMode)),
+                                color = Color.White,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -2800,9 +2914,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 label = "chargingReading",
             ) { showWatts ->
                 val reading = banner.text(batteryLevel, showWatts)
+                val fontOptions by FontStylePreferences.options.collectAsState()
                 if (reading.isNotEmpty()) Text(
                     reading,
-                    style = chargingTextStyle(height),
+                    style = chargingTextStyle(height, fontOptions),
                     color = Color.White,
                     maxLines = 1,
                 )
@@ -2958,6 +3073,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
 
     @Composable private fun CompactNavMetrics(nav: NavigationState) {
         val localCtx = LocalContext.current
+        val fontOptions by FontStylePreferences.options.collectAsState()
+        val navFont = IslandActivityFonts.compactNavigation(fontOptions, nav.transportMode)
         val primary = (if (nav.demo) nav.compactReading else localizeNavigationText(localCtx, nav.compactReading, compact = true))
             .ifBlank { stringResource(R.string.route) }
         val secondary = if (nav.demo) nav.compactDetail else localizeNavigationText(localCtx, nav.compactDetail, compact = true)
@@ -2968,7 +3085,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             ) {
                 Text(
                     primary,
-                    style = CompactNavPrimaryStyle,
+                    style = CompactNavPrimaryStyle.copy(fontFamily = navFont),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2984,7 +3101,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         } else {
             Text(
                 primary,
-                style = CompactNavSingleStyle,
+                style = CompactNavSingleStyle.copy(fontFamily = navFont),
                 color = Color(0xFFE8E8E8),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -3071,6 +3188,20 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     drawCircle(cutout, radius = w * 0.06f, center = Offset(w * 0.66f, h * 0.60f))
                     drawLine(ink, Offset(w * 0.34f, h * 0.80f), Offset(w * 0.22f, h * 0.94f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
                     drawLine(ink, Offset(w * 0.66f, h * 0.80f), Offset(w * 0.78f, h * 0.94f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+                }
+                NavigationTransportMode.Bus -> {
+                    // Clean front-view bus pictogram (wide boxy silhouette, large windshield, twin headlights, wheels)
+                    drawRoundRect(ink, Offset(w * 0.14f, h * 0.10f), Size(w * 0.72f, h * 0.68f), CornerRadius(w * 0.16f, w * 0.16f))
+                    // Destination sign strip
+                    drawRoundRect(cutout, Offset(w * 0.30f, h * 0.16f), Size(w * 0.40f, h * 0.06f), CornerRadius(w * 0.03f, w * 0.03f))
+                    // Wide windshield
+                    drawRoundRect(cutout, Offset(w * 0.22f, h * 0.27f), Size(w * 0.56f, h * 0.25f), CornerRadius(w * 0.07f, w * 0.07f))
+                    // Twin headlights
+                    drawCircle(cutout, radius = w * 0.06f, center = Offset(w * 0.30f, h * 0.64f))
+                    drawCircle(cutout, radius = w * 0.06f, center = Offset(w * 0.70f, h * 0.64f))
+                    // Wheels
+                    drawRoundRect(ink, Offset(w * 0.20f, h * 0.74f), Size(w * 0.15f, h * 0.16f), CornerRadius(w * 0.05f, w * 0.05f))
+                    drawRoundRect(ink, Offset(w * 0.65f, h * 0.74f), Size(w * 0.15f, h * 0.16f), CornerRadius(w * 0.05f, w * 0.05f))
                 }
                 NavigationTransportMode.Shinkansen -> {
                     // Sleek aerodynamic bullet-train profile (Shinkansen)
@@ -3183,17 +3314,23 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             label = "navWaveAmp",
         )
 
-        var liveProgress by remember(nav) { mutableFloatStateOf(NavigationProgressTracker.liveProgress(nav)) }
-        LaunchedEffect(nav, expanded) {
-            if (!expanded) return@LaunchedEffect
+        val latestNav by rememberUpdatedState(nav)
+        var liveProgress by remember(nav.demo, nav.demoVariant) {
+            mutableFloatStateOf(NavigationProgressTracker.liveProgress(nav))
+        }
+        LaunchedEffect(nav.demo, nav.demoVariant, nav.progress, nav.hasExplicitProgress, nav.updatedAtMs, expanded) {
+            liveProgress = NavigationProgressTracker.liveProgress(latestNav)
+            if (!expanded || latestNav.hasExplicitProgress) return@LaunchedEffect
             while (isActive) {
-                liveProgress = NavigationProgressTracker.liveProgress(nav)
-                delay(if (nav.demo) 500L else 5000L)
+                delay(if (latestNav.demo) 500L else 5000L)
+                liveProgress = NavigationProgressTracker.liveProgress(latestNav)
             }
         }
         val smoothProgress by animateFloatAsState(
-            liveProgress.coerceIn(0.02f, 0.98f),
-            if (reduced) snap() else tween(if (nav.demo) 480 else 900, easing = FastOutSlowInEasing),
+            liveProgress.coerceIn(0f, 1f),
+            if (reduced) snap()
+            else if (nav.hasExplicitProgress && nav.demo) tween(220, easing = LinearEasing)
+            else tween(if (nav.demo) 950 else 900, easing = FastOutSlowInEasing),
             label = "navSmoothProgress",
         )
 
@@ -3218,13 +3355,18 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             },
             onStop = {
                 if (nav.demo) {
-                    IslandBus.update { it.copy(preview = it.preview?.copy(navigation = null)?.activeOrNull()) }
+                    IslandBus.update {
+                        it.copy(
+                            preview = it.preview?.copy(
+                                navigation = null,
+                                navigationSimulation = null,
+                            )?.activeOrNull(),
+                        )
+                    }
                     collapse("exitNavDemo")
                 } else {
                     collapse("exitNav")
-                    if (!NavigationIntentHolder.exit(context)) {
-                        NavigationIntentHolder.open(context, nav.packageName)
-                    }
+                    NavigationIntentHolder.exit(context, nav.packageName)
                 }
             },
         )
@@ -3255,7 +3397,16 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     val displayTitle = state.title.ifBlank { stringResource(R.string.no_track_playing) }
                     val displaySubtitle = if (state.preview?.music != null) state.artist
                         else state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
-                    OverflowText(displayTitle, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), colors.onSurface, reduced)
+                    val fontOptions by FontStylePreferences.options.collectAsState()
+                    OverflowText(
+                        displayTitle,
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = IslandActivityFonts.musicTitle(fontOptions),
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        colors.onSurface,
+                        reduced,
+                    )
                     OverflowText(displaySubtitle, MaterialTheme.typography.bodySmall, colors.onSurfaceVariant, reduced)
                 }
                 }
@@ -3425,7 +3576,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         )
     }
     @Composable private fun Spectrum(modifier: Modifier, startColor: State<Color>, endColor: State<Color>) {
-        val animator = spectrumMotionState(audioLevels, state.playing, prefs.getBoolean("reduce", false))
+        val liveLevels by IslandBus.levels.collectAsState()
+        val effectiveLevels = if (state.preview?.music != null) previewAudioLevels else liveLevels
+        val animator = spectrumMotionState(effectiveLevels, state.playing, prefs.getBoolean("reduce", false))
         val description = stringResource(R.string.audio_spectrum_description)
         Box(modifier.semantics { contentDescription = description }.drawWithCache {
             val step = size.width / 10f

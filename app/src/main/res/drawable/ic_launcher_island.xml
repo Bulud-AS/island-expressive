@@ -1,5 +1,66 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#F0E8FF" android:fillType="evenOdd"
-        android:pathData="M41,28 C31,28 25,34 25,43 C25,53 31,59 42,59 L46,59 C51,59 54,61 55,66 C58,75 64,79 72,79 C82,79 86,72 86,63 L86,55 C86,44 80,39 69,39 L61,39 C57,39 54,37 52,33 C49,29 45,28 41,28 Z M41,37 A6,6 0,1 1,41 49 A6,6 0,1 1,41 37 Z" />
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Right-side tilted yellow rounded square (behind clover) -->
+    <group
+        android:pivotX="65"
+        android:pivotY="54"
+        android:rotation="-12">
+        <path
+            android:fillColor="#FFE05B"
+            android:pathData="M53,34 L77,34 Q86,34 86,43 L86,65 Q86,74 77,74 L53,74 Q44,74 44,65 L44,43 Q44,34 53,34 Z" />
+    </group>
+
+    <!-- Left-side lavender 4-lobe clover shape -->
+    <group>
+        <path
+            android:fillColor="#CAB5FF"
+            android:pathData="M34.5,43 A11.5,11.5 0 1,1 34.5,42.99 Z" />
+        <path
+            android:fillColor="#CAB5FF"
+            android:pathData="M48.5,43 A11.5,11.5 0 1,1 48.5,42.99 Z" />
+        <path
+            android:fillColor="#CAB5FF"
+            android:pathData="M34.5,64 A11.5,11.5 0 1,1 34.5,63.99 Z" />
+        <path
+            android:fillColor="#CAB5FF"
+            android:pathData="M48.5,64 A11.5,11.5 0 1,1 48.5,63.99 Z" />
+        <path
+            android:fillColor="#CAB5FF"
+            android:pathData="M34,43 L49,43 L49,64 L34,64 Z" />
+    </group>
+
+    <!-- Cyan wave back arch (passes behind the lime pill) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#5BE0FF"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M41.5,52 C41.5,41.5 52,41.5 53.8,50.5" />
+
+    <!-- Center lime-green Island pill + separated right dot -->
+    <path
+        android:fillColor="#D0FF42"
+        android:pathData="M37,47 L56,47 A6.5,6.5 0 0,1 56,60 L37,60 A6.5,6.5 0 0,1 37,47 Z" />
+    <path
+        android:fillColor="#D0FF42"
+        android:pathData="M71.5,47 A6.5,6.5 0 1,1 71.49,47 Z" />
+
+    <!-- Cyan wave front segment (crosses over the pill, dips below, and curls up at the dot) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#5BE0FF"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M47.8,43.8 C51.8,43.8 53.5,48.5 54.5,55 C55.6,62.5 57.5,66.8 61.8,66.8 C65.8,66.8 67.2,62.2 67.2,54.5" />
+
+    <!-- Coral-orange accent dot at bottom of the pill -->
+    <path
+        android:fillColor="#FF5232"
+        android:pathData="M48,59.5 A2.9,2.9 0 1,1 47.99,59.5 Z" />
 </vector>

@@ -100,6 +100,19 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
 internal fun hasBrokenOemVolumeCurve(reportedDb: Float, reportedMaxDb: Float): Boolean =
     !(reportedDb.isFinite() && reportedMaxDb.isFinite() && reportedMaxDb >= -1.0f)
 
+internal fun hasFftEnergy(fft: ByteArray): Boolean {
+    val bins = fft.size / 2
+    var sum = 0.0
+    for (bin in 1 until bins) {
+        val re = fft[bin * 2].toDouble() / 128.0
+        val im = fft[bin * 2 + 1].toDouble() / 128.0
+        val amp = (hypot(re, im) - sqrt(2.0) / 128.0).coerceAtLeast(0.0)
+        sum += amp * amp
+        if (sum > 1e-6) return true
+    }
+    return false
+}
+
 internal fun resolveSpectrumVolumeDb(
     index: Int,
     minIndex: Int,

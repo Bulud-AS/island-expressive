@@ -4,6 +4,7 @@ package jp.bulud.island
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -123,12 +126,18 @@ internal fun islandColorScheme(dark: Boolean): ColorScheme {
 internal val LocalReducedMotion = compositionLocalOf { false }
 
 @Composable
-internal fun <T> expressiveSpatialSpec(): FiniteAnimationSpec<T> =
-    if (LocalReducedMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
+internal fun <T> expressiveSpatialSpec(): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val motionOptions by IslandMotionPreferences.options.collectAsState()
+    return motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toSpatialSpec(baseDurationMs = 280)
+}
 
 @Composable
-internal fun <T> expressiveEffectsSpec(): FiniteAnimationSpec<T> =
-    if (LocalReducedMotion.current) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
+internal fun <T> expressiveEffectsSpec(): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val motionOptions by IslandMotionPreferences.options.collectAsState()
+    return motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toEffectsSpec(baseDurationMs = 210)
+}
 
 /**
  * Returns a Material 3 Expressive segmented shape for cards in a stacked group:
@@ -257,29 +266,58 @@ internal fun SegmentedSurface(
 }
 
 @Composable
-private fun ExpressiveIconBadge(icon: ImageVector, active: Boolean) {
+private fun ExpressiveIconBadge(
+    icon: ImageVector,
+    active: Boolean,
+    pressed: Boolean = false,
+    shape: Shape? = null,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+) {
     val spatialSpec = expressiveSpatialSpec<Dp>()
+    val floatSpatialSpec = expressiveSpatialSpec<Float>()
     val effectsSpec = expressiveEffectsSpec<Color>()
     val iconRadius by animateDpAsState(
         if (active) 10.dp else 20.dp,
         animationSpec = spatialSpec,
         label = "badgeIconShape",
     )
+    val iconScale by animateFloatAsState(
+        if (pressed) 1.04f else 1f,
+        animationSpec = floatSpatialSpec,
+        label = "badgeIconScale",
+    )
+    val resolvedContainer = containerColor
+        ?: if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val resolvedContent = contentColor
+        ?: if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     val iconBg by animateColorAsState(
-        if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        resolvedContainer,
         animationSpec = effectsSpec,
         label = "badgeIconBg",
     )
     val iconTint by animateColorAsState(
-        if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        resolvedContent,
         animationSpec = effectsSpec,
         label = "badgeIconTint",
     )
     Box(
-        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(iconRadius)).background(iconBg),
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            }
+            .clip(shape ?: RoundedCornerShape(iconRadius))
+            .background(iconBg),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
+        Icon(
+            icon,
+            null,
+            Modifier.size(20.dp),
+            tint = iconTint,
+        )
     }
 }
 
@@ -306,7 +344,7 @@ internal fun SegmentedSwitchItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (icon != null) ExpressiveIconBadge(icon = icon, active = checked)
+            if (icon != null) ExpressiveIconBadge(icon = icon, active = checked, pressed = pressed)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                 if (description.isNotEmpty()) {
@@ -331,10 +369,18 @@ internal fun SegmentedActionItem(
     index: Int,
     count: Int,
     icon: ImageVector? = null,
+    iconShape: Shape? = null,
+    iconContainerColor: Color? = null,
+    iconContentColor: Color? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val spatialSpec = expressiveSpatialSpec<Dp>()
+    val chevronOffset by animateDpAsState(
+        if (pressed) 3.dp else 0.dp,
+        animationSpec = spatialSpec,
+        label = "actionChevronNudge",
+    )
     SegmentedSurface(index, count, pressed = pressed) {
         Row(
             modifier = Modifier
@@ -345,7 +391,14 @@ internal fun SegmentedActionItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (icon != null) ExpressiveIconBadge(icon = icon, active = positive)
+            if (icon != null) ExpressiveIconBadge(
+                icon = icon,
+                active = positive,
+                pressed = pressed,
+                shape = iconShape,
+                containerColor = iconContainerColor,
+                contentColor = iconContentColor,
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                 if (subtitle.isNotEmpty()) {
@@ -386,7 +439,7 @@ internal fun SegmentedActionItem(
                 Icon(
                     if (positive) Symbols.CheckCircle else Symbols.ChevronRight,
                     null,
-                    Modifier.size(20.dp),
+                    Modifier.size(20.dp).offset(x = if (positive) 0.dp else chevronOffset),
                     tint = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

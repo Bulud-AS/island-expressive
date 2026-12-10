@@ -43,14 +43,35 @@ data class IslandState(
 object IslandBus {
     val state = MutableStateFlow(IslandState())
     val zeroLevels = List(9) { 0f }
+    val levels = MutableStateFlow(zeroLevels)
+    val analysisFps = MutableStateFlow(0f)
     internal val collapseRequests = MutableSharedFlow<DismissRequest>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val foregroundTimeline = ForegroundTimeline()
     val foregroundEventTime get() = foregroundTimeline.latestTime
-    fun update(transform: (IslandState) -> IslandState) = state.update { old ->
-        val next = transform(old)
-        if (next.playing) next else next.copy(levels = zeroLevels)
+    fun update(transform: (IslandState) -> IslandState) {
+        var shouldClearLevels = false
+        state.update { old ->
+            val next = transform(old)
+            if (next.playing) next else {
+                if (!next.capture) shouldClearLevels = true
+                next.copy(levels = zeroLevels)
+            }
+        }
+        if (shouldClearLevels && levels.value != zeroLevels) {
+            levels.value = zeroLevels
+        }
     }
-    fun silence() = update { it.copy(levels = zeroLevels) }
+    fun updateLevels(next: List<Float>) {
+        val current = state.value
+        levels.value = if (current.playing || current.capture) next else zeroLevels
+    }
+    fun updateAnalysisFps(fps: Float) {
+        analysisFps.value = fps.coerceAtLeast(0f)
+    }
+    fun silence() {
+        levels.value = zeroLevels
+        analysisFps.value = 0f
+    }
     @Synchronized fun foreground(packageName: String, eventTime: Long = android.os.SystemClock.uptimeMillis()): Boolean {
         if (!foregroundTimeline.accept(packageName, eventTime)) return false
         if (packageName == state.value.foregroundPackage) return true

@@ -49,10 +49,12 @@ internal enum class IslandLanguage(val tag: String, val nativeName: String) {
             if (current(activity) == language) return
             if (Build.VERSION.SDK_INT >= 33) {
                 activity.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(language.tag)
+                FontStylePreferences.refreshLanguage(activity)
                 IslandService.current?.onLanguageChanged()
             } else {
                 activity.getSharedPreferences("island", Context.MODE_PRIVATE).edit()
                     .putString(Preference, language.tag).apply()
+                FontStylePreferences.refreshLanguage(activity)
                 IslandService.current?.onLanguageChanged()
                 activity.recreate()
             }

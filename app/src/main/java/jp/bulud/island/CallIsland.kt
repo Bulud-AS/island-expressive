@@ -13,17 +13,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.toPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -95,42 +105,76 @@ internal fun CompactCallIcon(call: CallActivity, size: Dp, reduced: Boolean) {
 @Composable
 private fun CallBadge(call: CallActivity, reduced: Boolean, modifier: Modifier = Modifier) {
     val pulse = callPulse(call, reduced)
-    val scheme = MaterialTheme.motionScheme
-    val surface by animateColorAsState(
-        call.phase.badgeSurface, if (reduced) snap() else scheme.fastEffectsSpec(), label = "callBadgeSurface",
-    )
-    val ink by animateColorAsState(
-        call.phase.accent, if (reduced) snap() else scheme.fastEffectsSpec(), label = "callBadgeInk",
-    )
-    val corner by animateDpAsState(
-        targetValue = if (call.endedAtMs != null) 14.dp else 23.dp,
-        animationSpec = if (reduced) snap() else scheme.fastSpatialSpec(),
-        label = "callBadgeCorner",
+    val motionOptions by IslandMotionPreferences.options.collectAsState()
+    val spatialSpec = motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toSpatialSpec<Float>(baseDurationMs = 300, reduced = reduced)
+    val colorSpec = motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toEffectsSpec<Color>(baseDurationMs = 220, reduced = reduced)
+    val surface by animateColorAsState(call.phase.badgeSurface, colorSpec, label = "callBadgeSurface")
+    val ink by animateColorAsState(call.phase.accent, colorSpec, label = "callBadgeInk")
+    val morphProgress by animateFloatAsState(
+        targetValue = when (call.phase) {
+            CallPhase.Ringing -> 1f
+            CallPhase.Ongoing -> 1f
+            CallPhase.Ended, CallPhase.RingingEnded -> 0.45f
+        },
+        animationSpec = spatialSpec,
+        label = "callBadgeMorph",
     )
     val handsetAngle by animateFloatAsState(
         targetValue = if (call.endedAtMs != null) 135f else 0f,
-        animationSpec = if (reduced) snap() else scheme.fastSpatialSpec(),
+        animationSpec = spatialSpec,
         label = "callHandsetAngle",
     )
+    val activeMorph = remember(call.phase) {
+        val targetShape = when (call.phase) {
+            CallPhase.Ringing -> MaterialShapes.SoftBurst
+            CallPhase.Ongoing -> MaterialShapes.Clover8Leaf
+            CallPhase.Ended, CallPhase.RingingEnded -> MaterialShapes.Cookie4Sided
+        }
+        Morph(MaterialShapes.Circle.normalized(), targetShape.normalized())
+    }
     val ringingFactor = if (call.phase == CallPhase.Ringing) 1f else 0f
     Box(
-        modifier
-            .size(46.dp)
-            .clip(RoundedCornerShape(corner))
-            .background(surface),
+        modifier.size(48.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            Symbols.Call,
-            null,
-            Modifier.size(23.dp).graphicsLayer {
-                val sway = (1f - abs(2f * pulse.value - 1f)) * 6f * ringingFactor
-                rotationZ = handsetAngle + sway
-                scaleX = 1f + pulse.value * .03f * ringingFactor
-                scaleY = scaleX
-            },
-            tint = ink,
-        )
+        if (call.phase == CallPhase.Ringing && !reduced) {
+            Canvas(Modifier.fillMaxSize()) {
+                val p = pulse.value
+                drawCircle(
+                    color = ink.copy(alpha = (1f - p) * 0.34f),
+                    radius = (size.minDimension * 0.44f) + (size.minDimension * 0.14f * p),
+                    style = Stroke(width = 1.8.dp.toPx()),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(46.dp)
+                .graphicsLayer {
+                    val s = 1f + pulse.value * 0.04f * ringingFactor
+                    scaleX = s
+                    scaleY = s
+                }
+                .drawWithCache {
+                    val path = activeMorph.toPath(morphProgress.coerceIn(0f, 1f))
+                    path.transform(android.graphics.Matrix().apply { setScale(size.width, size.height) })
+                    val composePath = path.asComposePath()
+                    onDrawBehind { drawPath(composePath, surface) }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Symbols.Call,
+                null,
+                Modifier.size(22.dp).graphicsLayer {
+                    val sway = (1f - abs(2f * pulse.value - 1f)) * 8f * ringingFactor
+                    rotationZ = handsetAngle + sway
+                    scaleX = 1f + pulse.value * .04f * ringingFactor
+                    scaleY = scaleX
+                },
+                tint = ink,
+            )
+        }
     }
 }
 
@@ -150,7 +194,9 @@ private fun rememberCallTime(call: CallActivity): State<Long> =
 @Composable
 internal fun CallCompactReading(call: CallActivity, style: TextStyle, reduced: Boolean, secondary: Boolean = false) {
     val now by rememberCallTime(call)
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val context = LocalContext.current
+    val resolvedStyle = style.copy(fontFamily = IslandActivityFonts.callReadout(fontOptions))
     AnimatedContent(call, contentKey = { it.phase }, transitionSpec = {
         if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
         else (fadeIn(tween(180)) + slideInVertically(tween(210)) { it / 4 }) togetherWith fadeOut(tween(120))
@@ -159,7 +205,7 @@ internal fun CallCompactReading(call: CallActivity, style: TextStyle, reduced: B
             value.localizedReading(context, now, secondary),
             Modifier.widthIn(max = if (secondary) 68.dp else 108.dp),
             color = Color.White,
-            style = style,
+            style = resolvedStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -244,38 +290,54 @@ private fun CallHeroText(
     reduced: Boolean,
     anchors: IslandDetailAnchors?,
 ) {
-    val scheme = MaterialTheme.motionScheme
+    val motionOptions by IslandMotionPreferences.options.collectAsState()
+    val transitionSpec = motionOptions.configFor(IslandMotionSlot.ActivityTransition)
     AnimatedContent(call, contentKey = { it.phase }, transitionSpec = {
         if (reduced) fadeIn(snap()) togetherWith fadeOut(snap())
-        else (fadeIn(tween(durationMillis = 135, delayMillis = 56)) +
-            slideInVertically(scheme.fastSpatialSpec()) { it / 4 }) togetherWith
-            (fadeOut(tween(durationMillis = 72)) + slideOutVertically(scheme.fastSpatialSpec()) { -it / 6 })
+        else (fadeIn(transitionSpec.toEffectsSpec(160)) +
+            slideInVertically(transitionSpec.toSpatialSpec(240)) { it / 4 }) togetherWith
+            (fadeOut(transitionSpec.toEffectsSpec(90)) + slideOutVertically(transitionSpec.toSpatialSpec(200)) { -it / 6 })
     }, label = "callHeroReading") { displayed ->
         val time = displayed.duration(now)
         val caller = displayed.caller
         val phaseLabel = stringResource(displayed.phase.labelRes)
         val value = if (displayed.phase == CallPhase.Ringing) caller.ifBlank { stringResource(R.string.unknown_caller) } else time ?: caller
         val caption = if (time != null && caller.isNotBlank()) "$phaseLabel · $caller" else phaseLabel
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (value.isNotBlank()) Text(
-                    caption,
-                    modifier = Modifier.weight(1f),
-                    style = IslandTypography.labelMediumEmphasized,
-                    color = displayed.phase.accent.copy(alpha = 0.88f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                ) else Spacer(Modifier.weight(1f))
+                if (value.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(displayed.phase.badgeSurface.copy(alpha = 0.85f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CallPhaseMicroGlyph(displayed.phase, reduced, displayed.phase.accent)
+                            Text(
+                                caption,
+                                style = IslandTypography.labelSmallEmphasized,
+                                color = displayed.phase.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else Spacer(Modifier.weight(1f))
             }
             val displayText = value.ifBlank { phaseLabel }
+            val fontOptions by FontStylePreferences.options.collectAsState()
             val anchorModifier = if (displayed.phase == call.phase) anchors?.trailingModifier ?: Modifier else Modifier
             val isTimer = time != null
             val baseStyle = IslandTypography.headlineSmallEmphasized.copy(
-                fontFamily = if (isTimer) ClockExpressiveFonts.Running else IslandTypography.headlineSmallEmphasized.fontFamily,
+                fontFamily = IslandActivityFonts.callReadout(fontOptions),
                 fontWeight = if (isTimer) FontWeight(760) else FontWeight.Bold,
                 fontSize = if (isTimer) 28.sp else 24.sp,
                 lineHeight = if (isTimer) 32.sp else 28.sp,
@@ -318,10 +380,63 @@ private fun AdaptiveCallTitle(
 }
 
 @Composable
+private fun CallPhaseMicroGlyph(phase: CallPhase, reduced: Boolean, color: Color) {
+    val phaseAnim = if (!reduced && (phase == CallPhase.Ongoing || phase == CallPhase.Ringing)) {
+        rememberInfiniteTransition(label = "callMicroGlyph").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                tween(if (phase == CallPhase.Ongoing) 820 else 720, easing = LinearEasing),
+                RepeatMode.Reverse,
+            ),
+            label = "callMicroPhase",
+        ).value
+    } else 0.5f
+    when (phase) {
+        CallPhase.Ongoing -> Canvas(Modifier.size(width = 11.dp, height = 10.dp)) {
+            val barW = 2.dp.toPx()
+            val gap = (size.width - barW * 3f) / 2f
+            val heights = floatArrayOf(
+                0.35f + 0.55f * phaseAnim,
+                0.92f - 0.50f * abs(phaseAnim - 0.5f) * 2f,
+                0.35f + 0.55f * (1f - phaseAnim),
+            )
+            for (i in 0..2) {
+                val h = size.height * heights[i]
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(i * (barW + gap), (size.height - h) / 2f),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(barW / 2f),
+                )
+            }
+        }
+        CallPhase.Ringing -> Box(
+            Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    val s = 0.78f + 0.34f * phaseAnim
+                    scaleX = s
+                    scaleY = s
+                }
+                .background(color, CircleShape),
+        )
+        CallPhase.Ended, CallPhase.RingingEnded -> Box(
+            Modifier.size(5.dp).background(color.copy(alpha = 0.6f), CircleShape),
+        )
+    }
+}
+
+@Composable
 private fun CallSpeakerButton(enabled: Boolean?, shapes: ButtonShapes, onClick: () -> Unit) {
     val active = enabled == true
     val speakerLabel = stringResource(R.string.speaker)
     val speakerState = stringResource(if (active) R.string.on else R.string.off)
+    val iconScale by animateFloatAsState(
+        targetValue = if (active) 1.08f else 0.96f,
+        animationSpec = expressiveSpatialSpec(),
+        label = "speakerIconScale",
+    )
     Button(
         onClick = onClick,
         modifier = Modifier.size(width = 54.dp, height = CallButtonMinHeight.dp).semantics {
@@ -335,7 +450,11 @@ private fun CallSpeakerButton(enabled: Boolean?, shapes: ButtonShapes, onClick: 
         ),
         contentPadding = PaddingValues(0.dp),
     ) {
-        Icon(if (enabled == false) Symbols.VolumeOff else Symbols.VolumeUp, null, Modifier.size(22.dp))
+        Icon(
+            if (enabled == false) Symbols.VolumeOff else Symbols.VolumeUp,
+            null,
+            Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+        )
     }
 }
 

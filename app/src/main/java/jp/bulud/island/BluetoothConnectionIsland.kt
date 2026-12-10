@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package jp.bulud.island
 
 import android.graphics.BitmapFactory
@@ -9,7 +11,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -32,12 +36,15 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
@@ -152,7 +159,7 @@ internal fun BluetoothConnectionIsland(
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
-                .padding(start = side * 0.10f, end = side * 0.10f, top = cameraClearance, bottom = 12.dp)
+                .padding(start = side * 0.08f, end = side * 0.08f, top = cameraClearance, bottom = 12.dp)
                 .then(cameraSafeForeground(time))
                 .cameraIslandExitContentFade(time, exitAt, CameraIslandExitMillis)
                 .clearAndSetSemantics {},
@@ -194,33 +201,141 @@ internal fun BluetoothConnectionIsland(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (left != null || right != null) {
-                        left?.let { BatteryReadout(it, "L") }
-                        right?.let { BatteryReadout(it, "R") }
-                    } else if (notice.batteryPercent != null) {
-                        BatteryReadout(notice.batteryPercent)
-                    } else {
-                        Icon(Symbols.CheckCircle, null, Modifier.size(19.dp), tint = Color(0xFFCED4E2))
+                if (left != null || right != null) {
+                    val items = buildList {
+                        left?.let { add("L" to it) }
+                        right?.let { add("R" to it) }
                     }
+                    AdaptiveBatteryRow(items = items)
+                } else if (notice.batteryPercent != null) {
+                    AdaptiveBatteryRow(items = listOf(null to notice.batteryPercent))
+                } else {
+                    Icon(Symbols.CheckCircle, null, Modifier.size(19.dp), tint = Color(0xFFCED4E2))
                 }
             }
         }
     }
 }
 
+internal fun computeBatteryTextScale(availableTextPx: Float, measuredTextPx: Float): Float {
+    if (measuredTextPx <= 0f || availableTextPx <= 0f) return 1f
+    return (availableTextPx / measuredTextPx).coerceIn(0.42f, 1f)
+}
+
 @Composable
-private fun BatteryReadout(percent: Int, side: String? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        side?.let { Text(it, style = IslandTypography.labelMedium, color = Color(0xFFCED4E2)) }
+private fun AdaptiveBatteryRow(items: List<Pair<String?, Int>>) {
+    val fontOptions by FontStylePreferences.options.collectAsState()
+    val bluetoothFont = IslandActivityFonts.bluetoothReadout(fontOptions)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val dual = items.size > 1
+    val itemGapDp = if (dual) 6.dp else 0.dp
+    val pillPadHorizontalDp = if (dual) 7.dp else 11.dp
+    val dotSizeDp = if (dual) 5.dp else 6.dp
+    val innerGapDp = if (dual) 3.dp else 5.dp
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val maxRowPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val basePercentStyle = (if (dual) IslandTypography.titleMedium else IslandTypography.titleLarge).copy(
+            fontFamily = bluetoothFont,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+        )
+        val baseSideStyle = IslandTypography.labelMediumEmphasized
+
+        // Compute total chrome width (gaps, pill padding, indicator dots) and exact measured text width
+        // using the active custom/variable FontFamily so wide fonts never clip off-screen.
+        val chromePerItemPx = with(density) {
+            (pillPadHorizontalDp * 2 + dotSizeDp + innerGapDp).toPx()
+        }
+        val extraSideGapPx = with(density) { innerGapDp.toPx() }
+        val totalGapsPx = with(density) { (itemGapDp * (items.size - 1)).toPx() }
+        val totalChromePx = totalGapsPx + items.sumOf { (side, _) ->
+            (chromePerItemPx + if (side != null) extraSideGapPx else 0f).toDouble()
+        }.toFloat()
+        val measuredTextPx = items.sumOf { (side, percent) ->
+            val sideW = side?.let {
+                measurer.measure(it, baseSideStyle, maxLines = 1, softWrap = false).size.width
+            } ?: 0
+            val pctW = measurer.measure("$percent%", basePercentStyle, maxLines = 1, softWrap = false).size.width
+            (sideW + pctW).toDouble()
+        }.toFloat()
+        val availableTextPx = (maxRowPx - totalChromePx - with(density) { 4.dp.toPx() }).coerceAtLeast(1f)
+        val scale = computeBatteryTextScale(availableTextPx, measuredTextPx)
+
+        val percentStyle = if (scale < 0.99f) {
+            basePercentStyle.copy(
+                fontSize = basePercentStyle.fontSize * scale,
+                lineHeight = basePercentStyle.lineHeight * scale,
+            )
+        } else basePercentStyle
+        val sideStyle = if (scale < 0.99f) {
+            baseSideStyle.copy(
+                fontSize = (baseSideStyle.fontSize.value * (0.72f + 0.28f * scale)).sp,
+                lineHeight = (baseSideStyle.lineHeight.value * (0.72f + 0.28f * scale)).sp,
+            )
+        } else baseSideStyle
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(itemGapDp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { (side, percent) ->
+                BatteryReadoutPill(
+                    percent = percent,
+                    side = side,
+                    percentStyle = percentStyle,
+                    sideStyle = sideStyle,
+                    padHorizontal = pillPadHorizontalDp,
+                    dotSize = dotSizeDp,
+                    innerGap = innerGapDp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryReadoutPill(
+    percent: Int,
+    side: String?,
+    percentStyle: TextStyle,
+    sideStyle: TextStyle,
+    padHorizontal: androidx.compose.ui.unit.Dp,
+    dotSize: androidx.compose.ui.unit.Dp,
+    innerGap: androidx.compose.ui.unit.Dp,
+) {
+    val dotColor = when {
+        percent <= 20 -> Color(0xFFFFB4AB)
+        percent <= 45 -> Color(0xFFFFD88D)
+        else -> Color(0xFF9DF0B8)
+    }
+    Row(
+        modifier = Modifier
+            .background(Color(0xFF1F2330), CircleShape)
+            .padding(horizontal = padHorizontal, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(innerGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(dotSize).background(dotColor, CircleShape))
+        side?.let {
+            Text(
+                it,
+                style = sideStyle,
+                color = Color(0xFFCED4E2),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
         Text(
             "$percent%",
-            style = (if (side == null) IslandTypography.titleLarge else IslandTypography.titleMedium)
-                .copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            style = percentStyle,
+            color = Color.White,
             maxLines = 1,
+            softWrap = false,
             textAlign = TextAlign.Center,
         )
     }

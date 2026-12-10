@@ -21,3 +21,13 @@ internal fun batteryChargingWatts(currentMicroamps: Long, voltageMillivolts: Int
     if (currentMicroamps == Long.MIN_VALUE || voltageMillivolts <= 0) return null
     return currentMicroamps.coerceAtLeast(0L).toDouble() * voltageMillivolts / 1_000_000_000.0
 }
+
+/**
+ * Computes the maximum negotiated charging wattage (in W) reported via Android's
+ * `max_charging_current` (uA) and `max_charging_voltage` (uV) battery broadcast extras.
+ */
+internal fun batteryMaxChargingWatts(maxCurrentMicroamps: Int, maxVoltageMicrovolts: Int): Double? {
+    if (maxCurrentMicroamps <= 0) return null
+    val voltageMicrovolts = if (maxVoltageMicrovolts > 0) maxVoltageMicrovolts else 5_000_000
+    return maxCurrentMicroamps.toDouble() * voltageMicrovolts.toDouble() / 1_000_000_000_000.0
+}

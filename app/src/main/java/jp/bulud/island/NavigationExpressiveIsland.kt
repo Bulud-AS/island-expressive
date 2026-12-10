@@ -2,6 +2,14 @@
 
 package jp.bulud.island
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,9 +32,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +54,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -55,10 +70,11 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.atan2
 
-private val FlightMintAccent = Color(0xFF7BF1A8)
+private val FlightGoldAccent = Color(0xFFF0C649)
 private val FlightMintInk = Color(0xFF0A2416)
 private val ShinkansenBlueAccent = Color(0xFF56A8FF)
 private val ShinkansenPillBg = Color(0xFF24282E)
+private val BusAmberAccent = Color(0xFFFFA94D)
 private val WalkSkyAccent = Color(0xFF9ACBFF)
 private val CarBlueAccent = Color(0xFF6BB5FF)
 private val CarManeuverAmber = Color(0xFFFFCA58)
@@ -66,9 +82,10 @@ private val CarManeuverBg = Color(0xFF2D2514)
 private val DefaultNavAccent = Color(0xFF8FC5FF)
 
 internal fun navigationModeAccent(nav: NavigationState): Color = when (nav.transportMode) {
-    NavigationTransportMode.Flight -> FlightMintAccent
+    NavigationTransportMode.Flight -> FlightGoldAccent
     NavigationTransportMode.Shinkansen -> liftForDarkSurface(nav.routeBadge?.lineColor, ShinkansenBlueAccent)
     NavigationTransportMode.Train -> liftForDarkSurface(nav.routeBadge?.lineColor, DefaultNavAccent)
+    NavigationTransportMode.Bus -> liftForDarkSurface(nav.routeBadge?.lineColor, BusAmberAccent)
     NavigationTransportMode.Walk -> WalkSkyAccent
     NavigationTransportMode.Car -> CarBlueAccent
 }
@@ -113,6 +130,25 @@ internal fun ExpressiveExpandedNavigationContent(
     onOpenMaps: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val layoutStyle by NavigationStylePreferences.style.collectAsState()
+    if (layoutStyle == NavigationLayoutStyle.ExpressiveBento || nav.transportMode == NavigationTransportMode.Flight) {
+        BentoExpandedNavigationContent(
+            nav = nav,
+            smoothProgress = smoothProgress,
+            waveAmp = waveAmp,
+            reduced = reduced,
+            topInsetDp = topInsetDp,
+            anchors = anchors,
+            backgroundBrush = backgroundBrush,
+            statusHeader = statusHeader,
+            directionIcon = directionIcon,
+            modeGlyph = modeGlyph,
+            overflowText = overflowText,
+            onOpenMaps = onOpenMaps,
+            onStop = onStop,
+        )
+        return
+    }
     val accent = navigationModeAccent(nav)
 
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(backgroundBrush)) {
@@ -142,7 +178,7 @@ internal fun ExpressiveExpandedNavigationContent(
                     overflowText = overflowText,
                     onOpenMaps = onOpenMaps,
                 )
-                NavigationTransportMode.Train -> TrainNavigationSection(
+                NavigationTransportMode.Train, NavigationTransportMode.Bus -> TrainNavigationSection(
                     nav = nav,
                     accent = accent,
                     smoothProgress = smoothProgress,
@@ -207,6 +243,7 @@ private fun FlightNavigationSection(
     onOpenMaps: () -> Unit,
 ) {
     val localCtx = LocalContext.current
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val durationText = (if (nav.demo) nav.headline else localizeNavigationText(localCtx, nav.headline))
         .ifBlank { if (nav.demo) nav.compactText else localizeNavigationText(localCtx, nav.compactText, compact = true) }
     val secondaryText = if (nav.demo) nav.secondaryMetric else localizeNavigationText(localCtx, nav.secondaryMetric)
@@ -247,7 +284,7 @@ private fun FlightNavigationSection(
                         Text(
                             durationText,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = NavigationExpressiveFonts.MetricPill,
+                                fontFamily = NavigationExpressiveFonts.metricPill(fontOptions, NavigationTransportMode.Flight),
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum",
                             ),
@@ -260,7 +297,7 @@ private fun FlightNavigationSection(
                     Text(
                         secondaryText,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = NavigationExpressiveFonts.MetricPill,
+                            fontFamily = NavigationExpressiveFonts.metricPill(fontOptions, NavigationTransportMode.Flight),
                             fontFeatureSettings = "tnum",
                         ),
                         color = Color(0xFFB5C2BA),
@@ -297,7 +334,7 @@ private fun FlightNavigationSection(
                 Text(
                     originToken,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = NavigationExpressiveFonts.flightEndpoint(originEmphasis),
+                        fontFamily = NavigationExpressiveFonts.flightEndpoint(originEmphasis, fontOptions),
                         fontSize = 30.sp,
                         lineHeight = 32.sp,
                         fontFeatureSettings = "tnum",
@@ -314,7 +351,7 @@ private fun FlightNavigationSection(
                 Text(
                     destToken,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = NavigationExpressiveFonts.flightEndpoint(destEmphasis),
+                        fontFamily = NavigationExpressiveFonts.flightEndpoint(destEmphasis, fontOptions),
                         fontSize = 30.sp,
                         lineHeight = 32.sp,
                         fontFeatureSettings = "tnum",
@@ -417,6 +454,7 @@ private fun ShinkansenNavigationSection(
     onOpenMaps: () -> Unit,
 ) {
     val localCtx = LocalContext.current
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val headlineText = (if (nav.demo) nav.headline else localizeNavigationText(localCtx, nav.headline))
         .ifBlank { if (nav.demo) nav.compactText else localizeNavigationText(localCtx, nav.compactText, compact = true) }
     val secondaryText = if (nav.demo) nav.secondaryMetric else localizeNavigationText(localCtx, nav.secondaryMetric)
@@ -436,7 +474,7 @@ private fun ShinkansenNavigationSection(
             Text(
                 headlineText,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = NavigationExpressiveFonts.ShinkansenHero,
+                    fontFamily = NavigationExpressiveFonts.shinkansenHero(fontOptions),
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                 ),
@@ -456,7 +494,7 @@ private fun ShinkansenNavigationSection(
                     Text(
                         secondaryText,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = NavigationExpressiveFonts.MetricPill,
+                            fontFamily = NavigationExpressiveFonts.metricPill(fontOptions, NavigationTransportMode.Shinkansen),
                             fontFeatureSettings = "tnum",
                         ),
                         color = Color(0xFFD5DCE4),
@@ -553,10 +591,11 @@ private fun TrainNavigationSection(
                 if (route != null && route.code.isNotBlank()) {
                     NavigationRouteMark(route, 54f, expanded = true)
                 }
+                val fontOptions by FontStylePreferences.options.collectAsState()
                 Text(
                     headlineText,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = NavigationExpressiveFonts.TrainHero,
+                        fontFamily = NavigationExpressiveFonts.trainHero(fontOptions),
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
                     ),
@@ -573,10 +612,11 @@ private fun TrainNavigationSection(
                         .background(Color(0xFF252525))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
+                    val pillFontOptions by FontStylePreferences.options.collectAsState()
                     Text(
                         secondaryText,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = NavigationExpressiveFonts.MetricPill,
+                            fontFamily = NavigationExpressiveFonts.metricPill(pillFontOptions, NavigationTransportMode.Train),
                             fontFeatureSettings = "tnum",
                         ),
                         color = Color(0xFFD0D0D0),
@@ -659,6 +699,7 @@ private fun WalkNavigationSection(
     onOpenMaps: () -> Unit,
 ) {
     val localCtx = LocalContext.current
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val headlineText = (if (nav.demo) nav.headline else localizeNavigationText(localCtx, nav.headline))
         .ifBlank { if (nav.demo) nav.compactText else localizeNavigationText(localCtx, nav.compactText, compact = true) }
     val secondaryText = if (nav.demo) nav.secondaryMetric else localizeNavigationText(localCtx, nav.secondaryMetric)
@@ -679,7 +720,7 @@ private fun WalkNavigationSection(
             Text(
                 headlineText,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = NavigationExpressiveFonts.WalkHero,
+                    fontFamily = NavigationExpressiveFonts.walkHero(fontOptions),
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
                 ),
@@ -699,7 +740,7 @@ private fun WalkNavigationSection(
                     Text(
                         secondaryText,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = NavigationExpressiveFonts.MetricPill,
+                            fontFamily = NavigationExpressiveFonts.metricPill(fontOptions, NavigationTransportMode.Walk),
                             fontFeatureSettings = "tnum",
                         ),
                         color = accent,
@@ -766,8 +807,8 @@ private fun WalkNavigationSection(
             nav = nav,
             arrow = "→",
             arrowColor = Color(0xFF707070),
-            departureFont = NavigationExpressiveFonts.WalkTime,
-            arrivalFont = NavigationExpressiveFonts.WalkTime,
+            departureFont = NavigationExpressiveFonts.walkTime(fontOptions),
+            arrivalFont = NavigationExpressiveFonts.walkTime(fontOptions),
         )
     }
 }
@@ -808,10 +849,28 @@ private fun CarNavigationSection(
                 modifier = Modifier.weight(1f, fill = false).then(anchors?.trailingModifier ?: Modifier),
             ) {
                 if (direction != null) {
+                    val maneuverPop = remember { Animatable(1f) }
+                    val motionOptions by IslandMotionPreferences.options.collectAsState()
+                    val reducedMotion = LocalReducedMotion.current
+                    LaunchedEffect(nav.maneuver, reducedMotion) {
+                        if (!reducedMotion) {
+                            maneuverPop.snapTo(0.82f)
+                            maneuverPop.animateTo(
+                                1f,
+                                motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toSpatialSpec(260),
+                            )
+                        } else {
+                            maneuverPop.snapTo(1f)
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .size(38.dp)
+                            .graphicsLayer {
+                                scaleX = maneuverPop.value
+                                scaleY = maneuverPop.value
+                            }
+                            .clip(MaterialShapes.Cookie4Sided.toShape())
                             .background(CarManeuverBg),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -822,10 +881,11 @@ private fun CarNavigationSection(
                         )
                     }
                 }
+                val fontOptions by FontStylePreferences.options.collectAsState()
                 Text(
                     headlineText,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = NavigationExpressiveFonts.CarHero,
+                        fontFamily = NavigationExpressiveFonts.carHero(fontOptions),
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
                     ),
@@ -914,13 +974,55 @@ private fun ModeProgressBadge(
     modeGlyph: @Composable (NavigationTransportMode, Modifier, Color, Color) -> Unit,
     modifier: Modifier,
 ) {
+    val reduced = LocalReducedMotion.current
+    val pulse = if (!reduced) {
+        rememberInfiniteTransition(label = "navModeMicro").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                tween(
+                    durationMillis = when (mode) {
+                        NavigationTransportMode.Shinkansen -> 900
+                        NavigationTransportMode.Walk -> 760
+                        else -> 1500
+                    },
+                    easing = FastOutSlowInEasing,
+                ),
+                RepeatMode.Reverse,
+            ),
+            label = "navModePulse",
+        ).value
+    } else 0.5f
+    val shape = when (mode) {
+        NavigationTransportMode.Flight -> MaterialShapes.Sunny.toShape()
+        NavigationTransportMode.Shinkansen -> MaterialShapes.Gem.toShape()
+        NavigationTransportMode.Train, NavigationTransportMode.Bus -> MaterialShapes.Cookie6Sided.toShape()
+        NavigationTransportMode.Walk -> MaterialShapes.Clover4Leaf.toShape()
+        NavigationTransportMode.Car -> MaterialShapes.Slanted.toShape()
+    }
     Box(
         modifier
-            .clip(CircleShape)
+            .graphicsLayer {
+                when (mode) {
+                    NavigationTransportMode.Walk -> {
+                        translationY = (pulse - 0.5f) * -2.8.dp.toPx()
+                        rotationZ = (pulse - 0.5f) * 6f
+                    }
+                    NavigationTransportMode.Shinkansen -> {
+                        translationX = (pulse - 0.5f) * 1.8.dp.toPx()
+                    }
+                    else -> {
+                        val s = 0.97f + 0.05f * pulse
+                        scaleX = s
+                        scaleY = s
+                    }
+                }
+            }
+            .clip(shape)
             .background(accent),
         contentAlignment = Alignment.Center,
     ) {
-        modeGlyph(mode, Modifier.fillMaxSize(0.62f), Color.Black, accent)
+        modeGlyph(mode, Modifier.fillMaxSize(0.58f), Color.Black, accent)
     }
 }
 

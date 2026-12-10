@@ -67,8 +67,9 @@ internal enum class IslandTab(val label: Int, val shortLabel: Int = label) {
 
 internal enum class DesignCategory(val label: Int) {
     Overview(R.string.customize), General(R.string.general), Appearance(R.string.palette),
+    Typography(R.string.typography),
     Geometry(R.string.position_and_size), Motion(R.string.display_and_motion),
-    Music(R.string.music), Clock(R.string.timer_stopwatch), Payment(R.string.payment),
+    Music(R.string.music), Maps(R.string.maps), Clock(R.string.timer_stopwatch), Payment(R.string.payment),
 }
 
 private const val NfcDemoAmountPreference = "nfc_demo_amount_yen"
@@ -118,6 +119,10 @@ class MainActivity : ComponentActivity() {
         SpectrumPreferences.bind(this)
         AlbumFramePreferences.bind(this)
         PaymentBackgroundPreferences.bind(this)
+        FontStylePreferences.bind(this)
+        IslandMotionPreferences.bind(this)
+        NavigationStylePreferences.bind(this)
+        PerformancePreferences.bind(this)
         if (!IslandBus.state.value.overlay) StatusBarControl.restore(this)
         enableEdgeToEdge()
         setContent { App() }
@@ -514,6 +519,7 @@ class MainActivity : ComponentActivity() {
                                     index = 0,
                                     count = 1,
                                 )
+                                PerformanceModeSettingsPanel()
                             } else DesignTab(
                                 state = state,
                                 category = page.design,
@@ -550,6 +556,17 @@ class MainActivity : ComponentActivity() {
                                 onPaymentPreview = {
                                     val amount = prefs.getLong(NfcDemoAmountPreference, DefaultNfcDemoAmount)
                                     showNfcNotice(NfcNotice.demo(amountYen = amount, context = this@MainActivity))
+                                },
+                                onNavigationPreview = { mode ->
+                                    val variant = when (mode) {
+                                        NavigationTransportMode.Walk -> 0
+                                        NavigationTransportMode.Train -> 1
+                                        NavigationTransportMode.Shinkansen -> 2
+                                        NavigationTransportMode.Car -> 3
+                                        NavigationTransportMode.Flight -> 4
+                                        NavigationTransportMode.Bus -> 7
+                                    }
+                                    showPreview(IslandPreview(navigation = NavigationParser.demoState(variant, this@MainActivity)))
                                 },
                                 onReducedChange = { reduced = it; prefs.edit().putBoolean("reduce", it).apply() },
                                 onAuroraChange = {
@@ -887,6 +904,7 @@ private fun DesignTab(
     onHorizontalChange: (Float) -> Unit,
     onResetGeometry: () -> Unit,
     onPaymentPreview: () -> Unit,
+    onNavigationPreview: (NavigationTransportMode) -> Unit,
     onReducedChange: (Boolean) -> Unit,
     onAuroraChange: (Boolean) -> Unit,
     onAnimationBlurChange: (Boolean) -> Unit,
@@ -900,17 +918,43 @@ private fun DesignTab(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 SegmentedActionItem(
                     stringResource(R.string.general), stringResource(R.string.general_description), null, false,
-                    { onCategoryChange(DesignCategory.General) }, 0, 4, Symbols.Smartphone,
+                    { onCategoryChange(DesignCategory.General) }, 0, 5, Symbols.Smartphone,
                 )
-                SegmentedActionItem(stringResource(R.string.palette), stringResource(palette.label), null, false, { onCategoryChange(DesignCategory.Appearance) }, 1, 4, Symbols.Album)
-                SegmentedActionItem(stringResource(R.string.position_and_size), stringResource(R.string.geometry_description), null, false, { onCategoryChange(DesignCategory.Geometry) }, 2, 4, Symbols.Smartphone)
-                SegmentedActionItem(stringResource(R.string.display_and_motion), stringResource(R.string.motion_description), null, false, { onCategoryChange(DesignCategory.Motion) }, 3, 4, Symbols.Layers)
+                SegmentedActionItem(
+                    stringResource(R.string.palette), stringResource(palette.label), null, false,
+                    { onCategoryChange(DesignCategory.Appearance) }, 1, 5, Symbols.Album,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.typography), stringResource(R.string.typography_description), null, false,
+                    { onCategoryChange(DesignCategory.Typography) }, 2, 5, Symbols.GraphicEq,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.position_and_size), stringResource(R.string.geometry_description), null, false,
+                    { onCategoryChange(DesignCategory.Geometry) }, 3, 5, Symbols.Smartphone,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.display_and_motion), stringResource(R.string.motion_description), null, false,
+                    { onCategoryChange(DesignCategory.Motion) }, 4, 5, Symbols.Layers,
+                )
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 SettingsHeading(stringResource(R.string.by_feature), Modifier.padding(bottom = 7.dp))
-                SegmentedActionItem(stringResource(R.string.music), stringResource(R.string.music_description), null, false, { onCategoryChange(DesignCategory.Music) }, 0, 3, Symbols.MusicNote)
-                SegmentedActionItem(stringResource(R.string.timer_stopwatch), stringResource(R.string.expanded_height), null, false, { onCategoryChange(DesignCategory.Clock) }, 1, 3, Symbols.Bolt)
-                SegmentedActionItem(stringResource(R.string.payment), stringResource(R.string.payment_background_description), null, false, { onCategoryChange(DesignCategory.Payment) }, 2, 3, Symbols.CheckCircle)
+                SegmentedActionItem(
+                    stringResource(R.string.music), stringResource(R.string.music_description), null, false,
+                    { onCategoryChange(DesignCategory.Music) }, 0, 4, Symbols.MusicNote,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.maps), stringResource(R.string.nav_style_description), null, false,
+                    { onCategoryChange(DesignCategory.Maps) }, 1, 4, Symbols.Layers,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.timer_stopwatch), stringResource(R.string.expanded_height), null, false,
+                    { onCategoryChange(DesignCategory.Clock) }, 2, 4, Symbols.Bolt,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.payment), stringResource(R.string.payment_background_description), null, false,
+                    { onCategoryChange(DesignCategory.Payment) }, 3, 4, Symbols.CheckCircle,
+                )
             }
             return
         }
@@ -920,6 +964,10 @@ private fun DesignTab(
             SettingsPalettePicker(palette, dark, onPaletteChange)
             SettingsHeading(stringResource(R.string.settings_appearance))
             SettingsBrightnessPicker(theme, onThemeChange)
+            return
+        }
+        DesignCategory.Typography -> {
+            FontStyleSettingsPanel(prefs = prefs)
             return
         }
         DesignCategory.Music -> {
@@ -935,6 +983,13 @@ private fun DesignTab(
                 icon = Symbols.GraphicEq,
                 modifier = Modifier.fillMaxWidth(),
                 activeShape = MaterialShapes.Flower.toShape(),
+            )
+            return
+        }
+        DesignCategory.Maps -> {
+            NavigationStyleSettingsPanel(
+                prefs = prefs,
+                onPreviewMode = onNavigationPreview,
             )
             return
         }
@@ -1034,6 +1089,7 @@ private fun DesignTab(
                 modifier = Modifier.fillMaxWidth(),
                 activeShape = MaterialShapes.Sunny.toShape(),
             )
+            MotionEasingSettingsPanel(prefs = prefs, reduced = reduced)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExpressiveToggleTile(
                     title = stringResource(R.string.top_overlay),

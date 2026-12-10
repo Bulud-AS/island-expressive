@@ -418,10 +418,12 @@ private fun NfcCenteredResult(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
+        val fontOptions by FontStylePreferences.options.collectAsState()
         BasicText(
             text = primary,
             modifier = Modifier.fillMaxWidth().heightIn(max = (sideDp * 0.30f).coerceAtLeast(30.dp)),
             style = IslandTypography.headlineSmallEmphasized.copy(
+                fontFamily = IslandActivityFonts.paymentAmount(fontOptions),
                 color = Color(0xFFF6F0FF),
                 lineHeight = TextUnit.Unspecified,
                 fontFeatureSettings = "tnum",

@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -232,8 +233,12 @@ internal fun CompactClockIcon(clock: ClockActivity, size: Dp, reduced: Boolean) 
 internal fun ClockActivity.needsEmphasizedReading(now: Long): Boolean = finished ||
     kind == ClockKind.Timer && running && (reading(now) ?: 0L) in 1L..TimerUrgentThresholdMs
 
-internal fun compactClockReadingStyle(style: TextStyle, emphasized: Boolean): TextStyle = style.copy(
-    fontFamily = if (emphasized) ClockExpressiveFonts.Urgent else style.fontFamily,
+internal fun compactClockReadingStyle(
+    style: TextStyle,
+    emphasized: Boolean,
+    fontOptions: FontStyleOptions = FontStylePreferences.options.value,
+): TextStyle = style.copy(
+    fontFamily = IslandActivityFonts.compactClock(fontOptions, emphasized),
     fontFeatureSettings = "tnum",
     fontWeight = FontWeight.SemiBold,
 )
@@ -241,10 +246,11 @@ internal fun compactClockReadingStyle(style: TextStyle, emphasized: Boolean): Te
 @Composable
 internal fun ClockReading(clock: ClockActivity, style: TextStyle) {
     val now by clockTime(clock, detailed = false)
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val emphasized = clock.needsEmphasizedReading(now)
     Text(
         clock.text(now),
-        style = compactClockReadingStyle(style, emphasized),
+        style = compactClockReadingStyle(style, emphasized, fontOptions),
         color = when {
             clock.finished -> Color(0xFFFFB4AB)
             emphasized -> Color(0xFFFF9B68)
@@ -410,25 +416,31 @@ internal fun ExpandedClock(
                     horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AnimatedContent(
-                        targetState = caption,
-                        modifier = Modifier.weight(1f, fill = false),
-                        contentAlignment = Alignment.CenterEnd,
-                        transitionSpec = {
-                            if (animate) {
-                                (fadeIn(scheme.fastEffectsSpec()) + scaleIn(scheme.fastSpatialSpec(), initialScale = 0.94f)) togetherWith
-                                    fadeOut(scheme.fastEffectsSpec())
-                            } else fadeIn(snap()) togetherWith fadeOut(snap())
-                        },
-                        label = "clockCaption",
-                    ) { text ->
-                        Text(
-                            text = text,
-                            style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
-                            color = accent.copy(alpha = if (clock.finished || lapCount > 0) 0.96f else 0.80f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (clock.finished || urgent) 0.22f else 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = caption,
+                            contentAlignment = Alignment.CenterEnd,
+                            transitionSpec = {
+                                if (animate) {
+                                    (fadeIn(scheme.fastEffectsSpec()) + scaleIn(scheme.fastSpatialSpec(), initialScale = 0.94f)) togetherWith
+                                        fadeOut(scheme.fastEffectsSpec())
+                                } else fadeIn(snap()) togetherWith fadeOut(snap())
+                            },
+                            label = "clockCaption",
+                        ) { text ->
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+                                color = accent.copy(alpha = if (clock.finished || lapCount > 0) 0.98f else 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
@@ -464,14 +476,16 @@ private fun ClockDialControl(
     val density = LocalDensity.current
     val pressed by interactionSource.collectIsPressedAsState()
 
+    val motionOptions by IslandMotionPreferences.options.collectAsState()
+    val customSpatial = motionOptions.configFor(IslandMotionSlot.ControlsAndShapes).toSpatialSpec<Float>(baseDurationMs = 280, reduced = !animate)
     val shapeMorphProgress by animateFloatAsState(
         targetValue = if (clock.running || clock.finished) 1f else 0f,
-        animationSpec = if (animate) scheme.fastSpatialSpec() else snap(),
+        animationSpec = customSpatial,
         label = "dialCoreMorph",
     )
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.89f else 1f,
-        animationSpec = if (animate) scheme.fastSpatialSpec() else snap(),
+        animationSpec = customSpatial,
         label = "dialPressScale",
     )
 
@@ -662,13 +676,14 @@ private fun SecondaryExpressiveClockButton(
         .height(size)
         .semantics { contentDescription = action.label }
 
+    val fontOptions by FontStylePreferences.options.collectAsState()
     val content: @Composable RowScope.() -> Unit = {
         when (action.control) {
             ClockControl.AddMinute -> Text(
                 "+1:00",
                 modifier = Modifier.clearAndSetSemantics { contentDescription = action.label },
                 style = MaterialTheme.typography.labelLargeEmphasized.copy(
-                    fontFamily = ClockExpressiveFonts.Fraction,
+                    fontFamily = ClockExpressiveFonts.fraction(fontOptions),
                     fontFeatureSettings = "tnum",
                 ),
                 maxLines = 1,
@@ -746,18 +761,19 @@ private fun HeroClockDigits(
 
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val fontOptions by FontStylePreferences.options.collectAsState()
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
         val maxPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val baseMainStyle = TextStyle(
-            fontFamily = if (clock.kind == ClockKind.Timer) ClockExpressiveFonts.Urgent else ClockExpressiveFonts.Running,
+            fontFamily = if (clock.kind == ClockKind.Timer) ClockExpressiveFonts.urgent(fontOptions) else ClockExpressiveFonts.running(fontOptions),
             fontSize = 44.sp,
             lineHeight = 46.sp,
-            letterSpacing = (-1.0).sp,
+            letterSpacing = 0.sp,
             fontFeatureSettings = "tnum",
         )
         val baseFracStyle = TextStyle(
-            fontFamily = ClockExpressiveFonts.Fraction,
+            fontFamily = ClockExpressiveFonts.fraction(fontOptions),
             fontSize = 24.sp,
             lineHeight = 26.sp,
             fontFeatureSettings = "tnum",
@@ -776,7 +792,7 @@ private fun HeroClockDigits(
                 text = mainPart,
                 modifier = Modifier.alignByBaseline().then(anchor),
                 style = baseMainStyle.copy(
-                    fontFamily = ClockExpressiveFonts.digits(digitForm),
+                    fontFamily = ClockExpressiveFonts.digits(digitForm, fontOptions),
                     fontSize = baseMainStyle.fontSize * scale,
                     lineHeight = baseMainStyle.lineHeight * scale,
                 ),

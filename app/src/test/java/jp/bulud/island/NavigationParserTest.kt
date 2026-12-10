@@ -299,4 +299,84 @@ class NavigationParserTest {
         assertEquals(2, s2.remainingStops)
         assertEquals(5, trainStationNodeCount(s2.initialStops, s2.remainingStops))
     }
+
+    @Test
+    fun simulatedNotificationStepsAdvanceProgressThroughParser() {
+        val variants = listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        for (variant in variants) {
+            val tracker = NavigationProgressTracker()
+            val count = NavigationParser.simulationStepCount(variant)
+            assertTrue("Expected multiple steps for variant $variant", count >= 3)
+            val first = NavigationParser.simulateNotificationStep(variant, 0, tracker)
+            val last = NavigationParser.simulateNotificationStep(variant, count - 1, tracker)
+            assertTrue(first.active)
+            assertTrue(first.demo)
+            assertEquals(variant, first.demoVariant)
+            assertEquals(0f, first.progress, 0.001f)
+            assertEquals(1f, last.progress, 0.001f)
+        }
+    }
+
+    @Test
+    fun detectsExpresswayAndTollRoadBadges() {
+        val expwy = NavigationRouteBadges.findRoad(listOf("直進 · 東名高速道路 (E1)"))
+        assertEquals(NavigationRouteKind.Expressway, expwy?.kind)
+        assertEquals("E1", expwy?.code)
+
+        val toll = NavigationRouteBadges.findRoad(listOf("斜め右 · 東京湾アクアライン有料道路"))
+        assertEquals(NavigationRouteKind.TollRoad, toll?.kind)
+        assertEquals("有料", toll?.code)
+    }
+
+    @Test
+    fun collapsedHighwayAndTollSignsUseLegibleGlyphAndWidth() {
+        val expwy = NavigationRouteBadge(NavigationRouteKind.Expressway, "東名高速", "E1")
+        val expwyCjk = NavigationRouteBadge(NavigationRouteKind.Expressway, "高速道路", "高速")
+        val toll = NavigationRouteBadge(NavigationRouteKind.TollRoad, "有料道路", "有料")
+        val national = NavigationRouteBadge(NavigationRouteKind.NationalRoad, "国道20号", "20")
+
+        assertTrue(navigationRouteGlyphFraction(expwy, expanded = false) >= 0.50f)
+        assertTrue(navigationRouteGlyphFraction(expwyCjk, expanded = false) >= 0.45f)
+        assertTrue(navigationRouteGlyphFraction(toll, expanded = false) >= 0.45f)
+        assertTrue(navigationRouteMarkWidth(expwy, 22f, expanded = false) > navigationRouteMarkWidth(national, 22f, expanded = false))
+        assertTrue(navigationRouteMarkWidth(toll, 22f, expanded = false) >= 22f * 1.4f)
+    }
+
+    @Test
+    fun navigationSimulationAdvancesDeterministicallyAndHonorsExplicitProgress() {
+        var sim = NavigationSimulation(variant = 8, running = false, progress = 0f)
+        sim = sim.toggle()
+        assertTrue(sim.running)
+
+        // Smooth advance across trip duration to arrival (1.0f)
+        repeat(60) { sim = sim.advance(200L) }
+        assertEquals(1f, sim.progress, 0.001f)
+        assertTrue(sim.running)
+
+        val arrived = NavigationSimulationEngine.buildState(sim.variant, sim.progress)
+        assertTrue(arrived.hasExplicitProgress)
+        assertEquals(1f, NavigationProgressTracker.liveProgress(arrived, arrived.updatedAtMs + 30_000L), 0.001f)
+
+        // Arrival hold keeps progress at 1.0f until ArrivalHoldMs elapses, then cleanly restarts at 0.0f
+        sim = sim.advance(500L)
+        assertEquals(1f, sim.progress, 0.001f)
+        repeat(4) { sim = sim.advance(500L) }
+        assertEquals(0f, sim.progress, 0.001f)
+
+        // Manual step pauses auto-run and jumps cleanly between waypoints
+        val stepped = sim.stepNext()
+        assertFalse(stepped.running)
+        assertTrue(stepped.progress > 0f && stepped.progress < 1f)
+    }
+
+    @Test
+    fun extractsFlightNumberAndDistancePartsForFlightHeroLayout() {
+        val flight = NavigationParser.demoState(4)
+        assertEquals("HND" to "CTS", flightEndpointTokens(flight))
+        assertEquals("JAL 501", flightNumberOrSubtitle(flight))
+        assertEquals("820" to "km", flightDistanceParts(flight))
+        assertEquals("6:25", formatClockTime(6, 25, is24Hour = true))
+        assertEquals("6:25 AM", formatClockTime(6, 25, is24Hour = false))
+        assertEquals("2:00 PM", formatClockTime(14, 0, is24Hour = false))
+    }
 }

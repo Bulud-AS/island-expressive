@@ -115,7 +115,8 @@ internal fun HomeIslandMotion(cue: HomeIslandCue, display: IslandState, modifier
         }
         if (cue == HomeIslandCue.Music) {
             val levelColor = scheme.onSecondaryContainer
-            val levels = if (movingMusic) display.levels else emptyList()
+            val liveLevels by IslandBus.levels.collectAsState()
+            val levels = if (!movingMusic) emptyList() else if (display.preview?.music != null) display.levels else liveLevels
             Canvas(
                 Modifier.align(Alignment.BottomEnd).widthIn(max = 66.dp).fillMaxWidth(0.56f).height(33.dp)
                     .background(scheme.secondaryContainer, RoundedCornerShape(20.dp)),

@@ -6,57 +6,82 @@
 
 **Island Expressive** brings an interactive, Material 3 Expressive status pill to Android. It places live media controls, navigation cues, timers, calls, and system indicators near the top of your screen around the camera cutout—without replacing your launcher.
 
-- **Current version:** `1.1.1`
-- **Supported Android versions:** Android 10 (API 29) and later (targeting Android 16 / API 36)
-- **Languages:** Follow device, 日本語 (Japanese), English, 简体中文 (Simplified Chinese), Español (Spanish)
+**Island Expressive** は、Android 向けのインタラクティブな Material 3 Expressive ステータス Island アプリです。ランチャーを置き換えることなく、カメラパンチホール周辺に音楽操作・音声スペクトラム・ナビ案内・タイマー・通話・システム通知をまとめて表示します。
 
-> Behavior can vary depending on Android version, device manufacturer, and what information each source app exposes.
+- **Current version / 最新バージョン:** `1.2`
+- **Supported Android versions / 対応 Android:** Android 10 (API 29) and later (targeting Android 16 / API 36)
+- **Languages / 対応言語:** Follow device, 日本語 (Japanese), English, 简体中文 (Simplified Chinese), Español (Spanish)
+
+> Behavior can vary depending on Android version, device manufacturer, and what information each source app exposes.  
+> 動作は Android バージョン、端末メーカー（MagicOS / Motorola 等）、および各元アプリが公開する通知・メディア情報によって異なる場合があります。
 
 ---
 
-## Features
+## What's New in v1.2 / v1.2 の主な更新内容
 
-### Music & Live Audio Spectrum
+- **Flight & Navigation UI Refresh / ナビ・飛行機 UI の刷新:**
+  - Redesigned expanded flight Island with a wide golden progress arc, dynamic airplane marker gap, destination headline, flight number & distance, device-aligned 12h/24h departure/arrival times, and prominent remaining flight time.
+  - Enlarged expressway (`E1` / `高速`) and toll road (`有料`) badge text in the compact Island for clearer glanceability.
+  - Rebuilt in-app route movement simulation inside `IslandService` so progress stays smooth across screen switches.
+- **Charging Maximum Wattage & Timing / 充電ワット数表示の改善:**
+  - Displays the maximum negotiated charging wattage (`max_charging_current` × `max_charging_voltage`) after a 1.5s settle delay, falling back to measured current × voltage when unavailable.
+- **Performance Modes / パフォーマンスモード（軽量・標準・高品質）:**
+  - Added **Lightweight / Standard / High quality** modes under **Design → General** to control FFT capture rate, FFT resolution, blur/aurora effects, and artwork resolution.
+- **Typography & Script Priority / フォント文字種優先設定:**
+  - Clarified font priority settings to choose between **Alphanumeric font first** and **Other characters first** (`英数字のフォントを優先` / `それ以外の文字を優先`), alongside custom `.ttf` / `.otf` import.
+- **Stability & Background Efficiency (P1 / P2) / 安定性・省電力改善:**
+  - Decoupled high-frequency FFT spectrum updates from `IslandState` into dedicated `StateFlow`s to avoid unnecessary layout recalculation.
+  - Improved `Visualizer` initialization/release safety, HONOR/MagicOS speaker fallback (`AS_PLAYED`), screen-off/hidden FFT pausing, and asynchronous `AudioRecord` stop.
+  - Verified Apple Music playback/seek results against `PlaybackState`, strengthened `NotificationListenerService` backoff auto-recovery, dynamically updated `MediaSession` priority, and fixed navigation exit fallback.
+
+---
+
+## Features / 主な機能
+
+### Music & Live Audio Spectrum / 音楽とリアルタイム音声スペクトラム
 - Compact media pill displaying album artwork and a live audio visualizer, expanding into track details, seek bar, playback controls (`-10s` / `+10s`, previous/next, play/pause), audio output switcher, and an optional aurora background.
 - Real-time FFT audio spectrum visualizer (output/session FFT or shared playback capture) with configurable bass, mids, and treble frequency ranges.
 - Customizable Material 3 Expressive album frame shapes, angles, sizes, and playback rotation speed.
 - Built-in local audio file playback for quick testing and standalone listening.
+- アルバムアート、リアルタイム FFT スペクトラム（9バンド）、シークバー、±10秒スキップ、出力先切替、回転・フレーム形状・オーロラ背景のカスタマイズに対応しています。
 
-### Dual-Island (Paired Activities)
+### Dual-Island (Paired Activities) / デュアル Island（同時表示）
 - Displays two concurrent activities side-by-side around the front camera cutout (for example, Music + Navigation or Music + Timer) and expands them cleanly in a stacked layout so you can switch between them with a tap.
+- 音楽＋ナビ、音楽＋タイマーなど2つのアクティビティをカメラ左右に並べて同時表示し、展開時はスタック表示で切り替えられます。
 
-### Glanceable System & App Activities
-- **Navigation:** Syncs turn-by-turn directions, distance, and transit details from navigation notifications.
-- **Charging:** Shows battery percentage and charging wattage when plugged in.
+### Glanceable System & App Activities / システム・アプリ連携
+- **Navigation / ナビゲーション:** Syncs turn-by-turn directions, distance, road badges (National, Prefectural, Expressway, Toll), rail/Shinkansen lines, and flight progress.
+- **Charging / 充電:** Shows battery percentage for 1.5s followed by the negotiated maximum charging wattage.
 - **Bluetooth:** Pop-up connection indicator with device icon and battery level for supported accessories.
-- **Timer & Stopwatch:** Live countdown and lap readout with quick controls (start/pause/resume/stop, `+1 min`, lap, reset).
-- **Calls:** Incoming and ongoing call status with quick actions (answer, decline, speaker toggle, open call screen).
-- **NFC & Payments:** Expressive payment card animation for NFC tag scans and Google Wallet purchase notifications (with optional yen amount display and customizable background shape/size/position). Automatically pauses overlay interference while PayPay is open.
+- **Timer & Stopwatch / タイマー・ストップウォッチ:** Live countdown and lap readout with quick controls (start/pause/resume/stop, `+1 min`, lap, reset).
+- **Calls / 通話:** Incoming and ongoing call status with quick actions (answer, decline, speaker toggle, open call screen).
+- **NFC & Payments / NFC・決済:** Expressive payment card animation for NFC tag scans and Google Wallet purchase notifications (with optional yen amount display and PayPay foreground pause).
 
-### Customization & Built-in Previews
+### Customization & Built-in Previews / カスタマイズ・テスト機能
 - **Color & Theme:** Dynamic wallpaper colors (`Match wallpaper`) plus curated palettes (Slate, Cobalt, Sage, Terracotta, Iris), with Light, Dark, or Follow-device settings appearance.
+- **Performance & Motion:** Lightweight / Standard / High quality performance modes, optional animation blur (Android 12+), reduced-motion mode, and lock-screen auto-hide.
 - **Geometry & Cutout Clearance:** Tune vertical offset, idle width, pill height, horizontal position, and automatic or manual camera cutout clearance.
-- **Motion & Privacy:** Optional animation blur (Android 12+), reduced-motion mode, and lock-screen auto-hide.
-- **Try Island:** Interactive demo switches for every feature right inside the app so you can preview layouts and tune sizing without waiting for real events.
+- **Try Island:** Interactive demo switches and movement simulation for every feature right inside the app.
 
 ---
 
-## Getting Started
+## Getting Started / はじめに
 
 > **Upgrading from `1.0 Beta`?**
 > You must **uninstall `1.0 Beta` before installing `1.0` or later**. The signing key changed between `1.0 Beta` and `1.0`, so in-place upgrades from beta will fail. Uninstalling clears local settings; grant permissions and set up connections again after installing.
 
 1. Download and install the APK from [Releases](https://github.com/Bulud-AS/island-expressive/releases), or build from source below.
-2. Open **Island Expressive** and follow the built-in setup guide.
-3. Grant **Display over other apps** so Island can appear at the top of the screen.
-4. Enable **Notification access** to detect media playback, navigation, timers, calls, and Wallet purchase notifications.
+2. Open **Island Expressive** and follow the built-in setup guide (`セットアップ` ガイドに従って権限を許可).
+3. Grant **Display over other apps**（「他のアプリの上に重ねて表示」）so Island can appear at the top of the screen.
+4. Enable **Notification access**（「通知へのアクセス」）to detect media playback, navigation, timers, calls, and Wallet purchase notifications.
 5. *(Optional)* Enable additional permissions below only for the features you want.
 
 ---
 
-## Permissions & Privacy
+## Permissions & Privacy / 権限とプライバシー
 
-Island Expressive processes everything locally on your device. No audio, notification content, or screen data is recorded, stored, or sent off-device.
+Island Expressive processes everything locally on your device. No audio, notification content, or screen data is recorded, stored, or sent off-device.  
+音声データ・通知内容・画面情報の録音・保存・外部送信は一切行いません。すべて端末内で完結します。
 
 | Permission / Feature | Required? | Purpose |
 | :--- | :---: | :--- |
@@ -70,7 +95,7 @@ Island Expressive processes everything locally on your device. No audio, notific
 
 ---
 
-## Build from Source
+## Build from Source / ソースからのビルド
 
 ### Requirements
 - **JDK 17**
@@ -102,7 +127,7 @@ If you modify the bundled status-bar helper under `bridge/`, regenerate `app/src
 
 ---
 
-## License & Credits
+## License & Credits / ライセンス
 
 Island Expressive's original source code is licensed under the [GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE).
 

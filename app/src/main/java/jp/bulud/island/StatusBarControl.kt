@@ -11,6 +11,7 @@ import android.media.session.MediaSession
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.util.Base64
 import java.util.concurrent.Executors
 
@@ -19,12 +20,12 @@ data class AudioOutputRoute(val id: String, val name: String, val type: Int, val
 /** Fixed HIDE/SHOW Binder messages to the ADB shell helper; no periodic process launches. */
 class StatusBarControl(private val context: Context) {
     init { restore(context); desired = MODE_SHOW }
-    fun sync(overlay: Boolean, hideAll: Boolean = false) {
+    fun sync(overlay: Boolean, hideAll: Boolean = false, overlapFlags: Int = 0) {
         val hideIcons = context.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean("hide_status_icons", true)
         val next = when {
             !overlay -> MODE_SHOW
             hideAll -> MODE_HIDE_ALL
-            hideIcons -> MODE_TRIM
+            hideIcons -> MODE_TRIM or (overlapFlags and OVERLAP_FLAGS_MASK)
             else -> MODE_SHOW
         }
         if (desired != next) { desired = next; dispatch(context) }
@@ -34,6 +35,11 @@ class StatusBarControl(private val context: Context) {
         const val MODE_SHOW = 0
         const val MODE_TRIM = 1
         const val MODE_HIDE_ALL = 2
+        const val FLAG_HIDE_WIFI = 0x10
+        const val FLAG_HIDE_MOBILE = 0x20
+        const val FLAG_HIDE_BATTERY = 0x40
+        const val FLAG_HIDE_CLOCK = 0x80
+        private const val OVERLAP_FLAGS_MASK = FLAG_HIDE_WIFI or FLAG_HIDE_MOBILE or FLAG_HIDE_BATTERY or FLAG_HIDE_CLOCK
         @Volatile var desired = MODE_SHOW
         @Volatile var heartbeat = 0L
         @Volatile var latencyMs = 0.0
@@ -42,8 +48,47 @@ class StatusBarControl(private val context: Context) {
         @Volatile private var protocol = 0
         internal val hasMediaBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 2
         internal val hasBluetoothMetadataBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 3
-        internal val hasStatusBarSyncBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 4
+        internal val hasStatusBarSyncBridge get() = IslandBus.state.value.statusBarConnected && protocol >= 5
         private val fallbackKeep = setOf("clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery")
+        private val mobileSlots = listOf("mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri")
+
+        internal fun overlapHideFlags(
+            leftClearanceDp: Float,
+            rightClearanceDp: Float,
+            showClockSeconds: Boolean,
+            showBatteryPercent: Boolean,
+            hasCellularIcon: Boolean,
+        ): Int {
+            var flags = 0
+            val clockThreshold = if (showClockSeconds) 88f else 70f
+            if (leftClearanceDp < clockThreshold) flags = flags or FLAG_HIDE_CLOCK
+
+            val batteryThreshold = 20f + if (showBatteryPercent) 44f else 24f
+            val mobileThreshold = batteryThreshold + if (hasCellularIcon) 30f else 0f
+            val wifiThreshold = mobileThreshold + 24f
+
+            if (rightClearanceDp < wifiThreshold) flags = flags or FLAG_HIDE_WIFI
+            if (hasCellularIcon && rightClearanceDp < mobileThreshold) flags = flags or FLAG_HIDE_MOBILE
+            if (rightClearanceDp < batteryThreshold) flags = flags or FLAG_HIDE_BATTERY
+            return flags
+        }
+
+        internal fun overlapHideFlagsFor(context: Context, leftClearanceDp: Float, rightClearanceDp: Float): Int {
+            val resolver = context.contentResolver
+            val clockSeconds = runCatching { Settings.Secure.getInt(resolver, "clock_seconds", 0) != 0 }.getOrDefault(false)
+            val batteryPercent = runCatching { Settings.System.getInt(resolver, "status_bar_show_battery_percent", 0) != 0 }.getOrDefault(false)
+            val airplane = runCatching { Settings.Global.getInt(resolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
+            val hasCellular = !airplane && runCatching {
+                context.getSystemService(TelephonyManager::class.java)?.simState == TelephonyManager.SIM_STATE_READY
+            }.getOrDefault(false)
+            return overlapHideFlags(
+                leftClearanceDp = leftClearanceDp,
+                rightClearanceDp = rightClearanceDp,
+                showClockSeconds = clockSeconds,
+                showBatteryPercent = batteryPercent,
+                hasCellularIcon = hasCellular,
+            )
+        }
         private val fallbackSlots = listOf(
             "alarm_clock", "alarm", "rotate", "headset", "earphone", "data_saver", "ime",
             "sync_failing", "sync_active", "nfc", "felica_lock", "tty", "speakerphone",
@@ -259,7 +304,9 @@ class StatusBarControl(private val context: Context) {
         private fun applyDirectIconBlacklist(context: Context, mode: Int, baseline: String?) {
             if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return
             runCatching {
-                if (mode == MODE_SHOW) {
+                val baseMode = mode and 0x0F
+                val extraFlags = mode and 0x0F.inv()
+                if (baseMode == MODE_SHOW) {
                     restore(context)
                     return
                 }
@@ -269,7 +316,15 @@ class StatusBarControl(private val context: Context) {
                     if (trimmed.isNotEmpty()) blocked.add(trimmed)
                 }
                 blocked.addAll(fallbackSlots)
-                if (mode == MODE_HIDE_ALL) blocked.addAll(fallbackKeep) else blocked.removeAll(fallbackKeep)
+                if (baseMode == MODE_HIDE_ALL) {
+                    blocked.addAll(fallbackKeep)
+                } else {
+                    blocked.removeAll(fallbackKeep)
+                    if (extraFlags and FLAG_HIDE_WIFI != 0) blocked.add("wifi")
+                    if (extraFlags and FLAG_HIDE_MOBILE != 0) blocked.addAll(mobileSlots)
+                    if (extraFlags and FLAG_HIDE_BATTERY != 0) blocked.add("battery")
+                    if (extraFlags and FLAG_HIDE_CLOCK != 0) blocked.add("clock")
+                }
                 Settings.Secure.putString(context.contentResolver, "icon_blacklist", blocked.joinToString(","))
                 sent = mode
             }
@@ -278,9 +333,10 @@ class StatusBarControl(private val context: Context) {
             executor.execute {
                 val mode = desired
                 val binder = remote
-                if (!force && sent == mode) return@execute
+                val wireMode = if (binder != null && protocol < 5) (mode and 0x0F) else mode
+                if (!force && sent == wireMode) return@execute
                 val prefs = context.getSharedPreferences("island", Context.MODE_PRIVATE)
-                if (mode != MODE_SHOW && !prefs.getBoolean("status_applied", false)) {
+                if ((wireMode and 0x0F) != MODE_SHOW && !prefs.getBoolean("status_applied", false)) {
                     val baseline = Settings.Secure.getString(context.contentResolver, "icon_blacklist")
                     prefs.edit().putBoolean("status_applied", true).putBoolean("status_original_null", baseline == null).putString("status_original", baseline ?: "").commit()
                 }
@@ -292,10 +348,10 @@ class StatusBarControl(private val context: Context) {
                 val parcel = Parcel.obtain()
                 try {
                     parcel.writeInterfaceToken("jp.bulud.island.STATUS_BAR")
-                    parcel.writeInt(mode); parcel.writeString(baseline)
+                    parcel.writeInt(wireMode); parcel.writeString(baseline)
                     requestedAt = SystemClock.elapsedRealtimeNanos()
                     check(binder.transact(1, parcel, null, IBinder.FLAG_ONEWAY))
-                    sent = mode
+                    sent = wireMode
                 } catch (_: Exception) {
                     sent = null
                     IslandBus.update { it.copy(statusBarConnected = false) }

@@ -25,6 +25,11 @@ import java.util.concurrent.Executor;
 /** Shell-only Binder capability. Accepts only the installed Island UID and supported operations. */
 public final class StatusBarBridge {
     private static final Set<String> KEEP = new HashSet<>(Arrays.asList("clock", "wifi", "mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri", "battery"));
+    private static final List<String> MOBILE_SLOTS = Arrays.asList("mobile", "phone_signal", "phone_evdo_signal", "data_connection", "cdma_eri");
+    private static final int FLAG_HIDE_WIFI = 0x10;
+    private static final int FLAG_HIDE_MOBILE = 0x20;
+    private static final int FLAG_HIDE_BATTERY = 0x40;
+    private static final int FLAG_HIDE_CLOCK = 0x80;
     private static final List<String> FALLBACK_SLOTS = Arrays.asList(
         "alarm_clock", "alarm", "rotate", "headset", "earphone", "data_saver", "ime",
         "sync_failing", "sync_active", "nfc", "felica_lock", "tty", "speakerphone",
@@ -391,15 +396,17 @@ public final class StatusBarBridge {
                 }
                 if (code != 1) return false;
                 data.enforceInterface("jp.bulud.island.STATUS_BAR");
-                final int nextMode = data.readInt(); // 0 = show, 1 = trim (keep clock/wifi/mobile/battery), 2 = hide all
+                final int nextMode = data.readInt(); // low 4 bits: 0=show, 1=trim, 2=hide all; high bits: FLAG_HIDE_*
+                final int baseMode = nextMode & 0x0F;
+                final int extraFlags = nextMode & ~0x0F;
                 final String baseline = data.readString();
                 long identity = Binder.clearCallingIdentity();
                 synchronized (token) { try {
-                    if (nextMode != 0) {
+                    if (baseMode != 0) {
                         if (mode[0] == 0) original[0] = baseline;
-                        int disableFlags = nextMode == 2
+                        int disableFlags = baseMode == 2
                             ? (0x00020000 | 0x00100000 | 0x00800000)
-                            : 0x00020000;
+                            : (0x00020000 | ((extraFlags & FLAG_HIDE_CLOCK) != 0 ? 0x00800000 : 0));
                         applyDisable(manager, disable, disableForUser, disableFlags, token);
                         mode[0] = nextMode;
                         LinkedHashSet<String> blocked = new LinkedHashSet<>();
@@ -410,10 +417,14 @@ public final class StatusBarBridge {
                             }
                         }
                         for (String slot : slots) if (slot.matches("[a-zA-Z0-9_]+")) blocked.add(slot);
-                        if (nextMode == 2) {
+                        if (baseMode == 2) {
                             blocked.addAll(KEEP);
                         } else {
                             blocked.removeAll(KEEP);
+                            if ((extraFlags & FLAG_HIDE_WIFI) != 0) blocked.add("wifi");
+                            if ((extraFlags & FLAG_HIDE_MOBILE) != 0) blocked.addAll(MOBILE_SLOTS);
+                            if ((extraFlags & FLAG_HIDE_BATTERY) != 0) blocked.add("battery");
+                            if ((extraFlags & FLAG_HIDE_CLOCK) != 0) blocked.add("clock");
                         }
                         blocked.remove("");
                         writeIcons(settings, String.join(",", blocked));
@@ -435,7 +446,7 @@ public final class StatusBarBridge {
                 try {
                     Bundle registration = new Bundle();
                     registration.putBinder("bridge", bridge);
-                    registration.putInt("protocol", 4);
+                    registration.putInt("protocol", 5);
                     int currentMode;
                     synchronized (token) { currentMode = mode[0]; }
                     registration.putInt("mode", currentMode);
