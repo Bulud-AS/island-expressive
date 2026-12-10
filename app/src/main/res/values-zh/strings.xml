@@ -614,4 +614,5 @@
     <string name="nav_unit_min_many">分钟</string>
     <string name="nav_unit_stop_one">站</string>
     <string name="nav_unit_stop_many">站</string>
+    <string name="show_lyrics">显示同步歌词（LRCLIB）</string>
 </resources>

@@ -614,4 +614,5 @@
     <string name="nav_unit_min_many">mins</string>
     <string name="nav_unit_stop_one">stop</string>
     <string name="nav_unit_stop_many">stops</string>
+    <string name="show_lyrics">Show synced lyrics (LRCLIB)</string>
 </resources>

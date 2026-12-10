@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 
 data class IslandState(
     val title: String = "",
+    val localizedTrackTitle: String = "",
     val artist: String = "",
     val composer: String = "",
     val playing: Boolean = false,
@@ -24,6 +25,7 @@ data class IslandState(
     val analysisFps: Float = 0f,
     val sourcePackage: String = "",
     val mediaRevision: Long = 0,
+    val spectrumTrackChangedAtMs: Long = 0,
     val foregroundPackage: String = "",
     val canSeek: Boolean = false,
     val canSkipPrevious: Boolean = false,
@@ -38,7 +40,12 @@ data class IslandState(
     val preview: IslandPreview? = null,
     val nfc: NfcNotice? = null,
     val bluetoothNotice: BluetoothNotice? = null,
-)
+) {
+    val trackTitleForDisplay: String
+        get() = if (preview?.music == null && !local && sourcePackage == MusicListener.AppleMusicPackage) {
+            localizedTrackTitle.ifBlank { title }
+        } else title
+}
 
 object IslandBus {
     val state = MutableStateFlow(IslandState())
@@ -48,10 +55,11 @@ object IslandBus {
     internal val collapseRequests = MutableSharedFlow<DismissRequest>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val foregroundTimeline = ForegroundTimeline()
     val foregroundEventTime get() = foregroundTimeline.latestTime
-    fun update(transform: (IslandState) -> IslandState) {
+    @Synchronized fun update(transform: (IslandState) -> IslandState) {
         var shouldClearLevels = false
         state.update { old ->
             val next = transform(old)
+            if (next.spectrumTrackChangedAtMs != old.spectrumTrackChangedAtMs) shouldClearLevels = true
             if (next.playing) next else {
                 if (!next.capture) shouldClearLevels = true
                 next.copy(levels = zeroLevels)
@@ -61,8 +69,9 @@ object IslandBus {
             levels.value = zeroLevels
         }
     }
-    fun updateLevels(next: List<Float>) {
+    @Synchronized fun updateLevels(next: List<Float>, expectedTrackChangeMs: Long? = null) {
         val current = state.value
+        if (expectedTrackChangeMs != null && current.spectrumTrackChangedAtMs != expectedTrackChangeMs) return
         levels.value = if (current.playing || current.capture) next else zeroLevels
     }
     fun updateAnalysisFps(fps: Float) {

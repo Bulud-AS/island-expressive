@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontWeight
@@ -983,7 +984,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     }
     private fun expandedWidthDp(): Float = expandedFrame().width
     private fun compactHeightDp(): Float = prefs.getFloat("height", DefaultIslandHeightDp).coerceIn(16f, 80f)
-    private fun musicPanelHeightDp(): Float = prefs.getFloat("expanded_height", DefaultIslandExpandedHeightDp).coerceIn(208f, 340f)
+    private fun musicPanelHeightDp(): Float = prefs.getFloat("expanded_height", DefaultIslandExpandedHeightDp).coerceIn(158f, 340f)
     private fun cameraDepthDp(): Float = ((cutout?.bottom ?: params.y) - params.y).coerceAtLeast(0) / density
     private fun expandedReadoutInset(base: Float, stacked: Boolean): Float {
         val depth = cameraDepthDp()
@@ -2821,7 +2822,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val placement = (frame ?: compactFrame()).contentPlacement
         val screenLeft = frame?.let { px(it.left) }
         val detailsLabel = stringResource(R.string.open_details)
-        val trackDescription = stringResource(R.string.track_details_description, state.title)
+        val trackDescription = stringResource(R.string.track_details_description, state.trackTitleForDisplay)
         fun openDetails(): Boolean {
             if (feature != null) openFeature(feature, "accessibility") else expand(true)
             return true
@@ -3387,27 +3388,79 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val topInset = expandedReadoutInset(MusicReadoutInsetDp, stacked)
         val reduced = prefs.getBoolean("reduce", false)
         val albumSize = (40f * albumFrame.scale).coerceIn(32f, 54f)
+        val lyricsEnabled by LyricsPreferences.enabled.collectAsState()
+        val reserveLyricsSpace = lyricsEnabled && state.preview?.music == null && !state.local
+        val lyricLineLimit = 3
+        val lyricsStyle = MaterialTheme.typography.bodySmall
+        val titleStyle = MaterialTheme.typography.titleMedium
+        val titleLift = with(LocalDensity.current) { (titleStyle.fontSize * 0.5f).toDp() }
+        val lyricLineHeight = with(LocalDensity.current) { lyricsStyle.lineHeight.toDp() }
+        val lyricLift = with(LocalDensity.current) { (lyricsStyle.fontSize * 0.5f).toDp() }
+        val seekBarHeight = 36.dp
+        val additionalLyricHeight = lyricLineHeight * (lyricLineLimit - 1)
+        // The track sits at mid-height, so its upper touch area can share the reserved
+        // space. Keep the painted track clear of the third line at large font scales.
+        val lyricSeekGap = maxOf(
+            8.dp + additionalLyricHeight - lyricLineHeight * 1.5f,
+            additionalLyricHeight - seekBarHeight / 2f + 4.dp,
+        )
         Box(Modifier.fillMaxWidth()) {
         ExpandedStatusHeader()
         Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f).clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val displayTitle = state.title.ifBlank { stringResource(R.string.no_track_playing) }
-                    val displaySubtitle = if (state.preview?.music != null) state.artist
-                        else state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
+                    val displayTitle = state.trackTitleForDisplay.ifBlank { stringResource(R.string.no_track_playing) }
+                    val trackLyrics by LyricsRepository.current.collectAsState()
+                    val activeLyric = if (reserveLyricsSpace &&
+                        trackLyrics.trackKey == LyricsRepository.buildTrackKey(state.title, state.artist, state.duration)
+                    ) {
+                        trackLyrics.lyrics?.lineAt(playbackPosition)
+                    } else null
+                    val displaySubtitle = when {
+                        state.preview?.music != null -> state.artist
+                        activeLyric != null -> activeLyric
+                        else -> state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
+                    }
                     val fontOptions by FontStylePreferences.options.collectAsState()
                     OverflowText(
                         displayTitle,
-                        MaterialTheme.typography.titleMedium.copy(
+                        titleStyle.copy(
                             fontFamily = IslandActivityFonts.musicTitle(fontOptions),
                             fontWeight = FontWeight.SemiBold,
                         ),
                         colors.onSurface,
                         reduced,
+                        modifier = Modifier.offset(y = -titleLift),
                     )
-                    OverflowText(displaySubtitle, MaterialTheme.typography.bodySmall, colors.onSurfaceVariant, reduced)
+                    Box(Modifier.fillMaxWidth()) {
+                        if (reserveLyricsSpace) {
+                            // The header is measured like the old one-line subtitle.
+                            Text(text = "", style = lyricsStyle, maxLines = 1)
+                        }
+                        val subtitleSlot = if (reserveLyricsSpace) Modifier.matchParentSize()
+                            .wrapContentHeight(Alignment.Top, unbounded = true) else Modifier
+                        // Both variants start on the same raised subtitle line.
+                        Box(subtitleSlot.offset(y = -lyricLift)) {
+                            if (activeLyric != null) {
+                                Text(
+                                    displaySubtitle,
+                                    style = lyricsStyle,
+                                    color = colors.onSurface,
+                                    maxLines = lyricLineLimit,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                OverflowText(
+                                    displaySubtitle,
+                                    lyricsStyle,
+                                    colors.onSurfaceVariant,
+                                    reduced,
+                                )
+                            }
+                        }
+                    }
                 }
                 }
                 Spectrum(Modifier.width(50.dp).height(42.dp).then(anchors?.trailingModifier ?: Modifier), spectrumStart, spectrumEnd)
@@ -3427,6 +3480,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     Icon(Symbols.Bluetooth, stringResource(R.string.change_audio_output), Modifier.size(20.dp))
                 }
             }
+            Spacer(Modifier.height(if (reserveLyricsSpace) lyricSeekGap else 6.dp))
             var seeking by remember { mutableStateOf(false) }
             var seekValue by remember { mutableFloatStateOf(0f) }
             val currentPos = playbackPosition
@@ -3435,7 +3489,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             Slider(value = if (seeking) seekValue else fraction, onValueChange = { seeking = true; seekValue = it }, onValueChangeFinished = {
                 seekTo((state.duration * seekValue).toLong())
                 seeking = false
-            }, enabled = state.canSeek && state.duration > 0, modifier = Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = positionDescription })
+            }, enabled = state.canSeek && state.duration > 0, modifier = Modifier.fillMaxWidth().height(seekBarHeight).semantics { contentDescription = positionDescription })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(time(displayedPosition), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 Text(if (state.duration > 0) "−${time((state.duration - displayedPosition).coerceAtLeast(0))}" else "", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)

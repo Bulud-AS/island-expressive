@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
         IslandMotionPreferences.bind(this)
         NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
+        LyricsPreferences.bind(this)
         if (!IslandBus.state.value.overlay) StatusBarControl.restore(this)
         enableEdgeToEdge()
         setContent { App() }
@@ -984,6 +985,16 @@ private fun DesignTab(
                 modifier = Modifier.fillMaxWidth(),
                 activeShape = MaterialShapes.Flower.toShape(),
             )
+            val lyricsEnabled by LyricsPreferences.enabled.collectAsState()
+            val lyricsContext = LocalContext.current
+            ExpressiveToggleTile(
+                title = stringResource(R.string.show_lyrics),
+                checked = lyricsEnabled,
+                onCheckedChange = { LyricsPreferences.setEnabled(lyricsContext, it) },
+                icon = Symbols.MusicNote,
+                modifier = Modifier.fillMaxWidth(),
+                activeShape = MaterialShapes.Cookie6Sided.toShape(),
+            )
             return
         }
         DesignCategory.Maps -> {
@@ -1039,7 +1050,7 @@ private fun DesignTab(
                 SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 5)
                 SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 5)
                 SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 5)
-                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 208f..340f, onExpandedHeightChange, 3, 5)
+                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 158f..340f, onExpandedHeightChange, 3, 5)
                 SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 5)
             }
         }

@@ -5,6 +5,43 @@ import org.junit.Test
 import kotlin.math.*
 
 class SpectrumAnalyzerTest {
+    @Test fun rmsFallbackRecoversOnlyAfterThreeConsecutiveValidProbes() {
+        val gate = SpectrumRmsRecovery()
+        assertFalse(gate.observe(-4200))
+        assertFalse(gate.observe(-9600))
+        assertFalse(gate.observe(-4200))
+        assertFalse(gate.observe(null))
+        assertFalse(gate.observe(-4100))
+        assertFalse(gate.observe(-4000))
+        assertTrue(gate.observe(-4300))
+        gate.reset()
+        assertFalse(gate.observe(-4000))
+    }
+
+    @Test fun asPlayedFallbackCapsSpeakerBoostWhenRmsIsUnavailable() {
+        val data = ByteArray(1024).apply { this[2 * 16] = 8 }
+        val analyzer = SpectrumAnalyzer()
+        val capped = analyzer.visualizer(data, 48000, outputVolumeDb = -6f)
+        val m08 = analyzer.visualizer(data, 48000, outputVolumeDb = -26f)
+        val veryLowVolume = analyzer.visualizer(data, 48000, outputVolumeDb = -55f)
+        assertEquals(capped, m08)
+        assertEquals(capped, veryLowVolume)
+        assertTrue(m08[4] in 0.01f..0.6f)
+        assertEquals(
+            analyzer.visualizer(data, 48000),
+            analyzer.visualizer(data, 48000, outputVolumeDb = -26f, softwareVolumeApplied = false),
+        )
+        assertTrue(analyzer.visualizer(data, 48000, outputVolumeDb = Float.NEGATIVE_INFINITY).all { it == 0f })
+    }
+
+    @Test fun trackTransitionSuppressesStaleFramesAndRampsInNewAudio() {
+        assertEquals(1f, spectrumTrackGain(0, 3), 0f)
+        assertEquals(0f, spectrumTrackGain(1000, 999), 0f)
+        assertEquals(0f, spectrumTrackGain(1000, 1120), 0f)
+        assertEquals(0.5f, spectrumTrackGain(1000, 1200), 0f)
+        assertEquals(1f, spectrumTrackGain(1000, 1280), 0f)
+        assertEquals(1f, spectrumTrackGain(1000, 2500), 0f)
+    }
     @Test fun customFrequencyRangeIsUsedAndUpdatesLive() {
         var range = SpectrumRange()
         val analyzer = SpectrumAnalyzer(range = { range })

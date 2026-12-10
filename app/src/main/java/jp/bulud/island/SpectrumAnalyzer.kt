@@ -68,8 +68,13 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         val rawAttenuationDb = if (softwareVolumeApplied) outputVolumeDb.coerceIn(-60f, 0f).toDouble() else 0.0
         val guardMarginDb = if (useEstimatedCurve) 3.0 else 1.0
         val attenuationDb = if (rmsMb != null && rmsMb / 100.0 > rawAttenuationDb + guardMarginDb) 0.0 else rawAttenuationDb
-        val scale = if (rmsMb == null) 10.0.pow(-attenuationDb / 10.0)
-            else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total
+        val scale = if (rmsMb == null) {
+            // AS_PLAYED is an 8-bit fallback, not calibrated absolute loudness.
+            // Inverting the full speaker attenuation here can amplify tiny bins
+            // by hundreds of times after an OEM PeakRms failure. Keep a modest
+            // boost without changing calibrated RMS, Bluetooth, or PCM capture.
+            10.0.pow((-attenuationDb).coerceAtMost(6.0) / 10.0)
+        } else 10.0.pow((rmsMb / 100.0 - attenuationDb).coerceAtMost(0.0) / 10.0) / total
         return bands(sampleRate, fft.size, calmerScale = useEstimatedCurve) { bin -> power[bin] * scale }
     }
 
@@ -95,6 +100,12 @@ class SpectrumAnalyzer(private val size: Int = 4096, private val range: () -> Sp
         else ((10.0 * log10(energy) + 49.0) / 41.0).coerceIn(0.0, 1.0).pow(1.55).toFloat()
         }
     }
+}
+
+/** Ignore mixed/stale samples at hand-off, then bring in newly measured levels smoothly. */
+internal fun spectrumTrackGain(trackChangedAtMs: Long, sampleAtMs: Long): Float {
+    if (trackChangedAtMs == 0L) return 1f
+    return ((sampleAtMs - trackChangedAtMs - 120L) / 160f).coerceIn(0f, 1f)
 }
 
 internal fun hasBrokenOemVolumeCurve(reportedDb: Float, reportedMaxDb: Float): Boolean =
@@ -142,4 +153,16 @@ internal fun resolveSpectrumVolumeDb(
         else -> 0.13f - ((pct - 75f) / 25f) * 0.13f
     }
     return (floorDb * factor).coerceAtMost(0f)
+}
+
+/** Require multiple valid hardware probes before returning to normalized FFT. */
+internal class SpectrumRmsRecovery {
+    private var consecutive = 0
+
+    fun observe(rmsMb: Int?): Boolean {
+        consecutive = if (rmsMb != null && rmsMb in -8999..0) consecutive + 1 else 0
+        return consecutive >= 3
+    }
+
+    fun reset() { consecutive = 0 }
 }

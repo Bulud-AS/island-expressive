@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -279,6 +280,7 @@ class IslandService : Service() {
         IslandMotionPreferences.bind(this)
         NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
+        LyricsPreferences.bind(this)
         MusicListener.ensureConnected(this)
         val audio = getSystemService(AudioManager::class.java)
         bluetoothConnections.audioAdded(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS), reportConnections = false)
@@ -314,6 +316,23 @@ class IslandService : Service() {
         scope.launch {
             IslandBus.state.collect { state ->
                 refreshDisplay(state)
+            }
+        }
+        scope.launch {
+            combine(
+                IslandBus.state.map { state ->
+                    if (state.local || state.title.isBlank() || state.artist.isBlank()) null
+                    else Triple(state.title, state.artist, state.duration)
+                }.distinctUntilChanged(),
+                LyricsPreferences.enabled,
+            ) { track, enabled ->
+                if (enabled) track else null
+            }.distinctUntilChanged().collectLatest { track ->
+                if (track == null) {
+                    LyricsRepository.clearCurrent()
+                } else {
+                    LyricsRepository.loadForTrack(track.first, track.second, track.third)
+                }
             }
         }
         scope.launch { IslandBus.collapseRequests.collect { overlay?.collapse(it.reason, it.time) } }
@@ -507,7 +526,7 @@ class IslandService : Service() {
                 TEST -> playAsset("frequency-check.wav", localizedText(R.string.test_audio_bands), localizedText(R.string.test_audio_frequencies))
                 TOGGLE, SEEK, BACK_TEN, FORWARD_TEN, PREVIOUS, NEXT ->
                     controlMedia(intent.action.orEmpty(), intent.getLongExtra("position", 0L))
-                EXTERNAL -> { releasePlayer(); IslandBus.update { it.copy(local = false, playing = false, title = localizedText(R.string.waiting_for_music), artist = localizedText(R.string.play_music_in_an_app), artwork = null, duration = 0, position = 0, canSeek = false, canSkipPrevious = false, canSkipNext = false) } }
+                EXTERNAL -> { releasePlayer(); IslandBus.update { it.copy(local = false, playing = false, title = localizedText(R.string.waiting_for_music), localizedTrackTitle = "", artist = localizedText(R.string.play_music_in_an_app), artwork = null, duration = 0, position = 0, canSeek = false, canSkipPrevious = false, canSkipNext = false) } }
                 RESUME_PAYMENT -> {
                     IslandBus.foreground(packageName)
                     AccessibilityControl.resumeAfterPayPay(this)
@@ -1048,9 +1067,32 @@ class IslandService : Service() {
             check(v.setCaptureSize(desiredSize) == Visualizer.SUCCESS) { "setCaptureSize failed" }
             // Both routes use the same FFT + absolute RMS path. RMS is measured
             // before normalization; normalized FFT alone loses source dynamics.
-            visualizerUsesRms = v.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
-            val scalingTarget = if (visualizerUsesRms) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
-            v.setScalingMode(scalingTarget)
+            val rmsSupported = v.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
+            visualizerUsesRms = rmsSupported &&
+                v.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) == Visualizer.SUCCESS &&
+                v.scalingMode == Visualizer.SCALING_MODE_NORMALIZED
+            if (!visualizerUsesRms) {
+                check(v.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS &&
+                    v.scalingMode == Visualizer.SCALING_MODE_AS_PLAYED) { "setScalingMode failed" }
+                visualizerFallbackReason = if (rmsSupported) "scaling_setup" else "rms_unsupported"
+            }
+            var lastRmsProbeMs = 0L
+            var settleUntilMs = 0L
+            val rmsRecovery = SpectrumRmsRecovery()
+            fun switchScaling(mode: Int): Boolean = synchronized(visualizerLock) {
+                if (generation != visualizerGeneration || visualizer !== v) return@synchronized false
+                runCatching {
+                    val previousMode = v.scalingMode
+                    v.enabled = false
+                    try {
+                        val applied = v.setScalingMode(mode) == Visualizer.SUCCESS && v.scalingMode == mode
+                        if (!applied) v.setScalingMode(previousMode)
+                        applied
+                    } finally {
+                        v.enabled = spectrumAnalysisAllowed
+                    }
+                }.getOrDefault(false)
+            }
             val listenerStatus = v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, rate: Int) = Unit
                 override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, rate: Int) {
@@ -1059,26 +1101,45 @@ class IslandService : Service() {
                         !IslandBus.state.value.playing || capturing.get()
                     ) return
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) return
+                    val trackChangedAtMs = if (session == 0) IslandBus.state.value.spectrumTrackChangedAtMs else 0L
+                    val transitionGain = spectrumTrackGain(trackChangedAtMs, nowMs)
+                    if (transitionGain == 0f || nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) return
                     // Visualizer callbacks arrive on the UI looper. Copy the
                     // reused buffer and keep blocking effect calls off it.
                     if (fftJob?.isActive == true) return
                     lastEmitMs = nowMs
                     val data = fft.copyOf()
                     fftJob = scope.launch(Dispatchers.IO) {
-                        if (generation != visualizerGeneration || !spectrumAnalysisAllowed) return@launch
+                        if (generation != visualizerGeneration || !spectrumAnalysisAllowed || nowMs < settleUntilMs) return@launch
+                        val usingRms = visualizerUsesRms
+                        val probeRms = !usingRms && rmsSupported && nowMs - lastRmsProbeMs >= 500L
+                        if (probeRms) lastRmsProbeMs = nowMs
                         val rmsStatus = synchronized(visualizerLock) {
                             if (generation != visualizerGeneration || visualizer !== v || v == null) {
                                 Visualizer.ERROR_INVALID_OPERATION
-                            } else if (visualizerUsesRms) {
+                            } else if (usingRms || probeRms) {
                                 runCatching { v.getMeasurementPeakRms(measurement) }.getOrDefault(Visualizer.ERROR_INVALID_OPERATION)
                             } else {
                                 Visualizer.ERROR_INVALID_OPERATION
                             }
                         }
-                        visualizerRmsStatus = rmsStatus
-                        val rms = if (visualizerUsesRms && rmsStatus == Visualizer.SUCCESS) measurement.mRms else null
-                        visualizerRmsMb = rms
+                        if (usingRms || probeRms) {
+                            if (generation != visualizerGeneration) return@launch
+                            visualizerRmsStatus = rmsStatus
+                            visualizerRmsMb = if (rmsStatus == Visualizer.SUCCESS) measurement.mRms else null
+                        }
+                        if (probeRms && rmsRecovery.observe(visualizerRmsMb)) {
+                            rmsRecovery.reset()
+                            if (switchScaling(Visualizer.SCALING_MODE_NORMALIZED)) {
+                                visualizerUsesRms = true
+                                visualizerFallbackReason = "none"
+                                consecutiveRmsErrors = 0
+                                consecutiveSilentRmsWithFft = 0
+                                settleUntilMs = SystemClock.elapsedRealtime() + 120L
+                                return@launch // The captured bytes still use AS_PLAYED.
+                            }
+                        }
+                        val rms = if (usingRms && rmsStatus == Visualizer.SUCCESS) measurement.mRms else null
                         val silentRmsWithEnergy = visualizerUsesRms && visualizerSoftwareVolume &&
                             (rms == null || rms <= -9000) && hasFftEnergy(data)
                         val levels = if (visualizerUsesRms && (rms == null || silentRmsWithEnergy)) {
@@ -1088,18 +1149,12 @@ class IslandService : Service() {
                             if (rms == null) consecutiveRmsErrors++ else consecutiveSilentRmsWithFft++
                             if ((consecutiveRmsErrors >= 10 || consecutiveSilentRmsWithFft >= 6) && v != null) {
                                 val reason = if (consecutiveSilentRmsWithFft >= 6) "silent_rms_speaker" else "rms_error"
-                                val switched = synchronized(visualizerLock) {
-                                    if (generation != visualizerGeneration || visualizer !== v) false
-                                    else runCatching {
-                                        v.enabled = false
-                                        val ok = v.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS
-                                        v.enabled = spectrumAnalysisAllowed
-                                        ok && v.scalingMode == Visualizer.SCALING_MODE_AS_PLAYED
-                                    }.getOrDefault(false)
-                                }
-                                if (switched) {
+                                if (switchScaling(Visualizer.SCALING_MODE_AS_PLAYED)) {
                                     visualizerUsesRms = false
                                     visualizerFallbackReason = reason
+                                    rmsRecovery.reset()
+                                    lastRmsProbeMs = nowMs
+                                    settleUntilMs = SystemClock.elapsedRealtime() + 120L
                                 }
                             }
                             IslandBus.zeroLevels // discard the unmeasured normalized frame
@@ -1119,7 +1174,10 @@ class IslandService : Service() {
                         if (generation != visualizerGeneration || !spectrumAnalysisAllowed ||
                             (session == 0 && revision != IslandBus.state.value.mediaRevision)
                         ) return@launch
-                        IslandBus.updateLevels(levels)
+                        IslandBus.updateLevels(
+                            if (transitionGain < 1f) levels.map { it * transitionGain } else levels,
+                            trackChangedAtMs.takeIf { session == 0 },
+                        )
                         frames++; val now = SystemClock.elapsedRealtime()
                         if (now - lastRate >= 1000) {
                             val fps = frames * 1000f / (now - lastRate)
@@ -1208,6 +1266,7 @@ class IslandService : Service() {
                 val ring = ShortArray(4096); val pcm = ShortArray(4096); val hop = ShortArray(800)
                 try {
                     var offset = 0; var written = 0; var filled = 0; var frames = 0; var lastRate = SystemClock.elapsedRealtime(); var lastEmitMs = 0L
+                    var trackChangedAtMs = IslandBus.state.value.spectrumTrackChangedAtMs
                     while (capturing.get() && captureGeneration == sessionGen && !Thread.currentThread().isInterrupted) {
                         val count = audio.read(hop, offset, hop.size - offset, AudioRecord.READ_BLOCKING)
                         if (count <= 0) {
@@ -1215,6 +1274,12 @@ class IslandService : Service() {
                             break
                         }
                         if (captureGeneration != sessionGen || !capturing.get()) break
+                        val currentTrackChange = IslandBus.state.value.spectrumTrackChangedAtMs
+                        if (trackChangedAtMs != currentTrackChange) {
+                            trackChangedAtMs = currentTrackChange
+                            offset = 0; written = 0; filled = 0
+                            continue
+                        }
                         offset += count
                         if (offset == hop.size) {
                             for (sample in hop) { ring[written] = sample; written = (written + 1) and 4095 }
@@ -1222,13 +1287,17 @@ class IslandService : Service() {
                             offset = 0
                             if (filled < 4096 || !spectrumAnalysisAllowed) continue
                             val nowMs = SystemClock.elapsedRealtime()
-                            if (nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) continue
+                            val transitionGain = spectrumTrackGain(trackChangedAtMs, nowMs)
+                            if (transitionGain == 0f || nowMs - lastEmitMs < PerformancePreferences.mode.value.minFrameIntervalMs) continue
                             lastEmitMs = nowMs
                             System.arraycopy(ring, written, pcm, 0, 4096 - written)
                             System.arraycopy(ring, 0, pcm, 4096 - written, written)
                             val levels = analyzer.pcm(pcm, 48000)
                             if (capturing.get() && captureGeneration == sessionGen && spectrumAnalysisAllowed) {
-                                IslandBus.updateLevels(levels)
+                                IslandBus.updateLevels(
+                                    if (transitionGain < 1f) levels.map { it * transitionGain } else levels,
+                                    trackChangedAtMs,
+                                )
                             }
                             frames++
                             val now = SystemClock.elapsedRealtime()

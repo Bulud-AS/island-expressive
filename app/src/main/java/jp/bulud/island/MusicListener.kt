@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -216,12 +217,17 @@ class MusicListener : NotificationListenerService() {
     private var nextId = 0L
     private var selectedId: Long? = null
     private var revision = 0L
+    private var spectrumTrack: Triple<String, String, String>? = null
     private var reconciledAt = 0L
     private inner class Entry(val controller: MediaController, var rank: Int) {
         val id = ++nextId
         var metadata = controller.metadata
         var playback = controller.playbackState
         var startedAt = 0L
+        private var cachedMetadata: MediaMetadata? = null
+        private var cachedArtMaxPx = -1
+        private var cachedRawArt: Bitmap? = null
+        private var cachedScaledArt: Bitmap? = null
         val callback = object : MediaController.Callback() {
             override fun onMetadataChanged(value: MediaMetadata?) { metadata = value; refresh() }
             override fun onPlaybackStateChanged(value: PlaybackState?) { observe(value); refresh() }
@@ -237,6 +243,28 @@ class MusicListener : NotificationListenerService() {
         fun observe(value: PlaybackState?) {
             if (SessionSelection.playing(value?.state ?: 0) && !SessionSelection.playing(playback?.state ?: 0)) startedAt = SystemClock.elapsedRealtime()
             playback = value
+        }
+        fun resolveArtwork(maxPx: Int): Bitmap? {
+            val currentMeta = metadata
+            if (currentMeta === cachedMetadata && maxPx == cachedArtMaxPx) {
+                return cachedScaledArt
+            }
+            val raw = currentMeta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: currentMeta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: currentMeta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            val prevRaw = cachedRawArt
+            if (maxPx == cachedArtMaxPx && raw != null && prevRaw != null &&
+                (raw === prevRaw || (raw.width == prevRaw.width && raw.height == prevRaw.height && runCatching { raw.sameAs(prevRaw) }.getOrDefault(false)))
+            ) {
+                cachedMetadata = currentMeta
+                return cachedScaledArt
+            }
+            val scaled = scaleArtworkIfNeeded(raw, maxPx)
+            cachedMetadata = currentMeta
+            cachedArtMaxPx = maxPx
+            cachedRawArt = raw
+            cachedScaledArt = scaled
+            return scaled
         }
     }
     private val sessionListener = MediaSessionManager.OnActiveSessionsChangedListener { reconcile() }
@@ -398,7 +426,8 @@ class MusicListener : NotificationListenerService() {
         if (!connected) return
         entries.values.forEach { it.observe(it.controller.playbackState) }
         val id = SessionSelection.choose(entries.values.map { SessionCandidate(it.id, it.playback?.state ?: 0, it.playback?.lastPositionUpdateTime ?: 0, it.startedAt, it.rank) }, selectedId)
-        if (id != selectedId) { selectedId = id; revision++ }
+        val sessionChanged = id != selectedId
+        if (sessionChanged) { selectedId = id; revision++; spectrumTrack = null }
         val entry = entries.values.firstOrNull { it.id == id }
         current = entry?.controller
         diagnostic = "sessions=${entries.size} selected=${entry?.controller?.packageName ?: "none"} playbackState=${entry?.playback?.state ?: 0} mediaActions=${entry?.playback?.actions ?: 0L} notificationTokens=${notificationTokens.size} mediaRevision=$revision"
@@ -408,21 +437,33 @@ class MusicListener : NotificationListenerService() {
         val playing = SessionSelection.playing(playback?.state ?: 0)
         val title = text(metadata, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
         val artist = text(metadata, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+        val track = if (title.isNotBlank()) Triple(
+            text(metadata, MediaMetadata.METADATA_KEY_MEDIA_ID), title, artist,
+        ) else null
+        val trackChanged = sessionChanged || (track != null && track != spectrumTrack)
+        if (track != null) spectrumTrack = track
         val composer = text(metadata, MediaMetadata.METADATA_KEY_COMPOSER).ifBlank { artist }
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0).coerceAtLeast(0)
-        val isAppleMusic = playback != null && entry?.controller?.packageName == AppleMusicPackage
+        val fromAppleMusic = entry?.controller?.packageName == AppleMusicPackage
+        val isAppleMusic = playback != null && fromAppleMusic
+        val localizedTitle = if (fromAppleMusic) {
+            LyricsRepository.appleMusicDisplayTitle(
+                title, text(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE), artist,
+            )
+        } else ""
         val actions = playback?.actions ?: 0L
-        val rawArt = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        val scaledArt = scaleArtworkIfNeeded(rawArt, PerformancePreferences.mode.value.maxArtworkPx)
+        val scaledArt = entry?.resolveArtwork(PerformancePreferences.mode.value.maxArtworkPx)
         IslandBus.update { old -> old.copy(
             title = if (entry == null) "" else title.ifBlank { IslandLanguage.text(this, R.string.loading_playback_info) },
+            localizedTrackTitle = localizedTitle,
             artist = artist, composer = composer,
             artwork = scaledArt,
             playing = playing,
             position = position(entry?.controller, duration),
             duration = duration, sourcePackage = entry?.controller?.packageName.orEmpty(), mediaRevision = revision,
+            spectrumTrackChangedAtMs = if (trackChanged) {
+                maxOf(SystemClock.elapsedRealtime(), old.spectrumTrackChangedAtMs + 1)
+            } else old.spectrumTrackChangedAtMs,
             canSeek = playback != null && PlaybackMath.canSeek(
                 duration, playback.position, actions and PlaybackState.ACTION_SEEK_TO != 0L, isAppleMusic,
             ),
@@ -439,7 +480,7 @@ class MusicListener : NotificationListenerService() {
         )
         if (::sessions.isInitialized) runCatching { sessions.removeOnActiveSessionsChangedListener(sessionListener) }
         entries.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
-        entries.clear(); notificationTokens.clear(); destroyed.clear(); selectedId = null; current = null
+        entries.clear(); notificationTokens.clear(); destroyed.clear(); selectedId = null; current = null; spectrumTrack = null
         clearExpectedSeek()
         clearNavigationIfLive()
         clockNotifications.clear()
