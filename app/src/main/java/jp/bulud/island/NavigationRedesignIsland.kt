@@ -293,12 +293,16 @@ private fun BentoFlightBody(
     val compactSecondary = if (nav.demo) nav.compactSecondary else localizeNavigationText(localCtx, nav.compactSecondary, compact = true)
     val (originToken, destToken) = flightEndpointTokens(nav)
     val clamped = smoothProgress.coerceIn(0f, 1f)
-    val titleText = if (destToken.isNotBlank()) "Flight to $destToken" else nav.placeName.ifBlank { stringResource(R.string.flight) }
+    val titleText = if (destToken.isNotBlank()) {
+        stringResource(R.string.flight_to_destination, destToken)
+    } else {
+        nav.placeName.ifBlank { stringResource(R.string.flight) }
+    }
     val flightNumber = flightNumberOrSubtitle(nav).takeIf { it.isNotBlank() && it != titleText }
     val distanceParts = flightDistanceParts(nav)
     val distanceLabel = distanceParts?.let { "${it.first} ${it.second}" }
     val subtitleText = listOfNotNull(flightNumber, distanceLabel).distinct().joinToString(" · ")
-    val heroMetric = extractTrainHeroMetric(nav, durationText, secondaryText, compactSecondary)
+    val heroMetric = extractTrainHeroMetric(nav, durationText, secondaryText, compactSecondary, localCtx)
     val depTime = formatNavTimeForDevice(nav.departureTime, localCtx)
     val arrTime = formatNavTimeForDevice(nav.arrivalTime, localCtx)
     val gold = BentoFlightGold
@@ -778,9 +782,9 @@ private fun BentoShinkansenBody(
 }
 
 private val TrainDistanceRegex = Regex("""(\d+(?:\.\d+)?\s*(?:km|mi|ft|m))(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
-private val TrainDurationHmRegex = Regex("""(\d+)\s*(?:時間|hrs?|h)\s*(\d+)\s*(?:分|mins?|m)\b""", RegexOption.IGNORE_CASE)
-private val TrainDurationHOnlyRegex = Regex("""(\d+)\s*(時間|hrs?|h)\b""", RegexOption.IGNORE_CASE)
-private val TrainDurationJaMinRegex = Regex("""(\d+)\s*分""")
+private val TrainDurationHmRegex = Regex("""(\d+)\s*(?:時間|小时|hrs?|h)\s*(\d+)\s*(?:分钟|分|mins?|m)\b""", RegexOption.IGNORE_CASE)
+private val TrainDurationHOnlyRegex = Regex("""(\d+)\s*(時間|小时|hrs?|h)\b""", RegexOption.IGNORE_CASE)
+private val TrainDurationJaMinRegex = Regex("""(\d+)\s*(?:分钟|分)""")
 private val TrainDurationEnMinRegex = Regex("""(\d+)\s*mins?\b""", RegexOption.IGNORE_CASE)
 private val TrainDestJaRegex = Regex("""(.+?)駅?で(?:降車|下車|乗換|乗り換え)""")
 private val TrainDestEnRegex = Regex("""(?:get\s+off\s+at|alight\s+at|exit\s+at)\s+(.+)""", RegexOption.IGNORE_CASE)
@@ -845,50 +849,74 @@ private fun extractTrainHeroMetric(
     headlineText: String,
     secondaryText: String,
     compactSecondary: String,
+    context: Context,
 ): TrainHeroMetric {
+    val unitHourShort = IslandLanguage.text(context, R.string.nav_unit_hour_short)
+    val unitMinShort = IslandLanguage.text(context, R.string.nav_unit_min_short)
     val candidates = listOf(secondaryText, compactSecondary, headlineText)
     for (s in candidates) {
         TrainDurationHmRegex.find(s)?.let { m ->
             val h = m.groupValues[1]
             val min = m.groupValues[2]
-            val isJa = s.contains("時間") || s.contains("分")
             return TrainHeroMetric(
                 value = h,
-                unit = if (isJa) "時間" else "h",
+                unit = unitHourShort,
                 subValue = min,
-                subUnit = if (isJa) "分" else "m",
+                subUnit = unitMinShort,
             )
         }
         TrainDurationHOnlyRegex.find(s)?.let { m ->
             val h = m.groupValues[1]
-            val isJa = m.groupValues[2].contains("時間")
-            return TrainHeroMetric(h, if (isJa) "時間" else if (h == "1") "hr" else "hrs")
+            val unit = IslandLanguage.text(
+                context,
+                if (h == "1") R.string.nav_unit_hour_one else R.string.nav_unit_hour_many,
+            )
+            return TrainHeroMetric(h, unit)
         }
         TrainDurationJaMinRegex.find(s)?.let { m ->
-            return TrainHeroMetric(m.groupValues[1], "分")
+            val v = m.groupValues[1]
+            val unit = IslandLanguage.text(
+                context,
+                if (v == "1") R.string.nav_unit_min_one else R.string.nav_unit_min_many,
+            )
+            return TrainHeroMetric(v, unit)
         }
         TrainDurationEnMinRegex.find(s)?.let { m ->
             val v = m.groupValues[1]
-            return TrainHeroMetric(v, if (v == "1") "min" else "mins")
+            val unit = IslandLanguage.text(
+                context,
+                if (v == "1") R.string.nav_unit_min_one else R.string.nav_unit_min_many,
+            )
+            return TrainHeroMetric(v, unit)
         }
     }
     nav.remainingMinutes?.takeIf { it >= 1f }?.let { mins ->
         val total = mins.roundToInt()
-        val isJa = headlineText.any { it in '\u3040'..'\u9FFF' }
         if (total >= 60) {
             val h = total / 60
             val m = total % 60
             return if (m == 0) {
-                TrainHeroMetric(h.toString(), if (isJa) "時間" else if (h == 1) "hr" else "hrs")
+                val unit = IslandLanguage.text(
+                    context,
+                    if (h == 1) R.string.nav_unit_hour_one else R.string.nav_unit_hour_many,
+                )
+                TrainHeroMetric(h.toString(), unit)
             } else {
-                TrainHeroMetric(h.toString(), if (isJa) "時間" else "h", m.toString(), if (isJa) "分" else "m")
+                TrainHeroMetric(h.toString(), unitHourShort, m.toString(), unitMinShort)
             }
         }
-        return TrainHeroMetric(total.toString(), if (isJa) "分" else if (total == 1) "min" else "mins")
+        val unit = IslandLanguage.text(
+            context,
+            if (total == 1) R.string.nav_unit_min_one else R.string.nav_unit_min_many,
+        )
+        return TrainHeroMetric(total.toString(), unit)
     }
     nav.remainingStops?.takeIf { it > 0 }?.let { stops ->
-        val isJa = headlineText.any { it in '\u3040'..'\u9FFF' }
-        return TrainHeroMetric(stops.toString(), if (isJa) "駅" else if (stops == 1) "stop" else "stops")
+        val unit = IslandLanguage.text(
+            context,
+            if (stops == 1) R.string.nav_unit_stop_one else R.string.nav_unit_stop_many,
+        )
+        return TrainHeroMetric(stops.toString(), unit)
     }
     return TrainHeroMetric(headlineText.ifBlank { "—" }, "")
 }
@@ -919,7 +947,7 @@ private fun BentoTrainBody(
     }
     val actionTitle = extractTrainActionTitle(nav).ifBlank { route?.label.orEmpty().ifBlank { defaultModeLabel } }
     val distanceText = extractTrainDistance(secondaryText, nav)
-    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary)
+    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary, localCtx)
     val depTime = nav.departureTime.trim().split(' ').firstOrNull().orEmpty()
     val arrTime = nav.arrivalTime.trim().split(' ').firstOrNull().orEmpty()
     val isCjk = actionTitle.any { it in '\u3040'..'\u9FFF' }
@@ -1496,16 +1524,15 @@ private fun BentoWalkBody(
     val distanceText = nav.drivingDistances.next.ifBlank {
         extractTrainDistance(secondaryText, nav).ifBlank { compactSecondary }
     }
-    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary)
+    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary, localCtx)
     val depTime = nav.departureTime.trim().split(' ').firstOrNull().orEmpty()
     val arrTime = nav.arrivalTime.trim().split(' ').firstOrNull().orEmpty()
     val clampedProgress = smoothProgress.coerceIn(0f, 1f)
-    val isCjk = actionTitle.any { it in '\u3040'..'\u9FFF' }
     val originLabel = nav.originCode.ifBlank {
-        if (nav.demo) (if (isCjk) "池袋" else "Ikebukuro") else ""
+        if (nav.demo) stringResource(R.string.demo_nav_walk_origin) else ""
     }
     val destLabel = nav.destinationCode.ifBlank {
-        if (nav.demo) (if (isCjk) "新宿" else "Shinjuku")
+        if (nav.demo) stringResource(R.string.demo_nav_walk_dest)
         else extractTrainDestinationStation(nav.placeName, fallback = "")
     }
     val walkHeroFont = NavigationExpressiveFonts.walkHero(fontOptions)
@@ -1835,16 +1862,15 @@ private fun BentoCarBody(
         .filter { it.isNotBlank() }
         .distinct()
         .joinToString(" · ")
-    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary)
+    val heroMetric = extractTrainHeroMetric(nav, headlineText, secondaryText, compactSecondary, localCtx)
     val depTime = nav.departureTime.trim().split(' ').firstOrNull().orEmpty()
     val arrTime = nav.arrivalTime.trim().split(' ').firstOrNull().orEmpty()
     val clampedProgress = smoothProgress.coerceIn(0f, 1f)
-    val isCjk = actionTitle.any { it in '\u3040'..'\u9FFF' }
     val originLabel = nav.originCode.ifBlank {
-        if (nav.demo) (if (isCjk) "東京" else "Tokyo") else ""
+        if (nav.demo) stringResource(R.string.demo_nav_car_origin_tokyo_ic) else ""
     }
     val destLabel = nav.destinationCode.ifBlank {
-        if (nav.demo) (if (isCjk) "横浜" else "Yokohama")
+        if (nav.demo) stringResource(R.string.demo_nav_car_dest_yokohama)
         else extractTrainDestinationStation(nav.placeName, fallback = "")
     }
     val carHeroFont = NavigationExpressiveFonts.carHero(fontOptions)

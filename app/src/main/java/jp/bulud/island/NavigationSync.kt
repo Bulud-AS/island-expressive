@@ -956,38 +956,37 @@ internal object NavigationParser {
                     val dest: String,
                     val maneuver: NavigationManeuver,
                 )
-                val isJa = depSuffix == "発"
                 val spec = when (variant) {
                     5 -> CarDemoSpec(
                         text(R.string.demo_nav_car_pref13_label, "Pref. Route 13"),
                         text(R.string.demo_nav_car_pref13_place, "Turn left · Pref. Route 13"),
                         "県道13号",
-                        if (isJa) "渋谷" else "Shibuya",
-                        if (isJa) "二子玉川" else "Futako-Tamagawa",
+                        text(R.string.demo_nav_car_origin_shibuya, "Shibuya"),
+                        text(R.string.demo_nav_car_dest_futako, "Futako-Tamagawa"),
                         NavigationManeuver.TurnLeft,
                     )
                     8 -> CarDemoSpec(
-                        if (isJa) "東名高速" else "Tomei Expwy",
-                        if (isJa) "直進 · 東名高速道路 (E1)" else "Straight · Tomei Expwy (E1)",
+                        text(R.string.demo_nav_car_expressway_label, "Tomei Expwy"),
+                        text(R.string.demo_nav_car_expressway_place, "Straight · Tomei Expwy (E1)"),
                         "東名高速道路 E1",
-                        if (isJa) "東京IC" else "Tokyo IC",
-                        if (isJa) "横浜町田" else "Yokohama",
+                        text(R.string.demo_nav_car_origin_tokyo_ic, "Tokyo IC"),
+                        text(R.string.demo_nav_car_dest_yokohama, "Yokohama"),
                         NavigationManeuver.Straight,
                     )
                     9 -> CarDemoSpec(
-                        if (isJa) "有料道路" else "Toll Road",
-                        if (isJa) "斜め右 · 東京湾アクアライン有料道路" else "Slight right · Aqua-Line Toll Road",
+                        text(R.string.demo_nav_car_toll_label, "Toll Road"),
+                        text(R.string.demo_nav_car_toll_place, "Slight right · Aqua-Line Toll Road"),
                         "東京湾アクアライン有料道路",
-                        if (isJa) "川崎浮島" else "Kawasaki",
-                        if (isJa) "木更津金田" else "Kisarazu",
+                        text(R.string.demo_nav_car_origin_kawasaki, "Kawasaki"),
+                        text(R.string.demo_nav_car_dest_kisarazu, "Kisarazu"),
                         NavigationManeuver.SlightRight,
                     )
                     else -> CarDemoSpec(
                         text(R.string.demo_nav_car_route20_label, "Route 20"),
                         text(R.string.demo_nav_car_route20_place, "Turn left · Route 20 (Koshu Kaido)"),
                         "国道20号",
-                        if (isJa) "新宿" else "Shinjuku",
-                        if (isJa) "調布" else "Chofu",
+                        text(R.string.demo_nav_car_origin_shinjuku, "Shinjuku"),
+                        text(R.string.demo_nav_car_dest_chofu, "Chofu"),
                         NavigationManeuver.TurnLeft,
                     )
                 }
@@ -1069,7 +1068,6 @@ internal object NavigationParser {
             }
             else -> {
                 val walkDur = text(R.string.nav_duration_m, "35 min", 35)
-                val isJa = depSuffix == "発"
                 NavigationState(
                     active = true,
                     packageName = "com.google.android.apps.maps",
@@ -1080,9 +1078,9 @@ internal object NavigationParser {
                     compactSecondary = "200m",
                     headline = walkDur,
                     secondaryMetric = "200 m · 2.5 km",
-                    placeName = if (isJa) "東に進む" else "Head east",
-                    originCode = if (isJa) "池袋" else "Ikebukuro",
-                    destinationCode = if (isJa) "新宿" else "Shinjuku",
+                    placeName = text(R.string.demo_nav_walk_heading, "Head east"),
+                    originCode = text(R.string.demo_nav_walk_origin, "Ikebukuro"),
+                    destinationCode = text(R.string.demo_nav_walk_dest, "Shinjuku"),
                     departureTime = "9:03 $depSuffix",
                     arrivalTime = "10:13 $arrSuffix",
                     progress = 0.50f,

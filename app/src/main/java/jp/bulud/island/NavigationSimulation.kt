@@ -73,6 +73,7 @@ internal object NavigationSimulationEngine {
         val placeEn: String,
         val nextTurnMeters: Float = 0f,
         val badgeQuery: String? = null,
+        val placeRes: Int? = null,
     )
 
     private data class RouteProfile(
@@ -83,13 +84,16 @@ internal object NavigationSimulationEngine {
         val totalStops: Int? = null,
         val originJa: String = "",
         val originEn: String = "",
+        val originRes: Int? = null,
         val destinationJa: String = "",
         val destinationEn: String = "",
+        val destinationRes: Int? = null,
         val departureTime: String = "",
         val arrivalTime: String = "",
         val badgeQuery: String? = null,
         val badgeLabelJa: String? = null,
         val badgeLabelEn: String? = null,
+        val badgeLabelRes: Int? = null,
         val extraMetricJa: String = "",
         val extraMetricEn: String = "",
         val waypoints: List<Waypoint>,
@@ -107,12 +111,13 @@ internal object NavigationSimulationEngine {
             badgeQuery = "山手線",
             badgeLabelJa = "山手線",
             badgeLabelEn = "Yamanote Line",
+            badgeLabelRes = R.string.demo_nav_train_yamanote_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku"),
-                Waypoint(0.33f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku"),
-                Waypoint(0.67f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku"),
-                Waypoint(0.84f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku"),
-                Waypoint(1.00f, NavigationManeuver.Transit, "山手線 · 新宿駅に到着", "Yamanote Line · Arriving at Shinjuku"),
+                Waypoint(0.00f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku", placeRes = R.string.demo_nav_train_yamanote_place),
+                Waypoint(0.33f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku", placeRes = R.string.demo_nav_train_yamanote_place),
+                Waypoint(0.67f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku", placeRes = R.string.demo_nav_train_yamanote_place),
+                Waypoint(0.84f, NavigationManeuver.Transit, "山手線 · 新宿駅で降車", "Yamanote Line · Get off at Shinjuku", placeRes = R.string.demo_nav_train_yamanote_place),
+                Waypoint(1.00f, NavigationManeuver.Transit, "山手線 · 新宿駅に到着", "Yamanote Line · Arriving at Shinjuku", placeRes = R.string.demo_nav_train_yamanote_place),
             ),
         )
         6 -> RouteProfile(
@@ -126,11 +131,12 @@ internal object NavigationSimulationEngine {
             badgeQuery = "銀座線",
             badgeLabelJa = "銀座線",
             badgeLabelEn = "Ginza Line",
+            badgeLabelRes = R.string.demo_nav_train_ginza_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza"),
-                Waypoint(0.40f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza"),
-                Waypoint(0.80f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza"),
-                Waypoint(1.00f, NavigationManeuver.Transit, "銀座線 · 銀座駅に到着", "Ginza Line · Arriving at Ginza"),
+                Waypoint(0.00f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza", placeRes = R.string.demo_nav_train_ginza_place),
+                Waypoint(0.40f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza", placeRes = R.string.demo_nav_train_ginza_place),
+                Waypoint(0.80f, NavigationManeuver.Transit, "銀座線 · 銀座駅で降車", "Ginza Line · Get off at Ginza", placeRes = R.string.demo_nav_train_ginza_place),
+                Waypoint(1.00f, NavigationManeuver.Transit, "銀座線 · 銀座駅に到着", "Ginza Line · Arriving at Ginza", placeRes = R.string.demo_nav_train_ginza_place),
             ),
         )
         7 -> RouteProfile(
@@ -142,10 +148,10 @@ internal object NavigationSimulationEngine {
             departureTime = "10:20",
             arrivalTime = "10:34",
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi"),
-                Waypoint(0.40f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi"),
-                Waypoint(0.80f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi"),
-                Waypoint(1.00f, NavigationManeuver.Transit, "都営バス · 六本木駅前に到着", "Toei Bus · Arriving at Roppongi"),
+                Waypoint(0.00f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi", placeRes = R.string.demo_nav_bus_place),
+                Waypoint(0.40f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi", placeRes = R.string.demo_nav_bus_place),
+                Waypoint(0.80f, NavigationManeuver.Transit, "都営バス · 六本木駅前で降車", "Toei Bus · Get off at Roppongi", placeRes = R.string.demo_nav_bus_place),
+                Waypoint(1.00f, NavigationManeuver.Transit, "都営バス · 六本木駅前に到着", "Toei Bus · Arriving at Roppongi", placeRes = R.string.demo_nav_bus_place),
             ),
         )
         2 -> RouteProfile(
@@ -158,13 +164,14 @@ internal object NavigationSimulationEngine {
             badgeQuery = "東海道新幹線",
             badgeLabelJa = "東海道新幹線",
             badgeLabelEn = "Tokaido Shinkansen",
+            badgeLabelRes = R.string.demo_nav_shinkansen_label,
             extraMetricJa = "のぞみ",
             extraMetricEn = "Nozomi",
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka"),
-                Waypoint(0.35f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka"),
-                Waypoint(0.70f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka"),
-                Waypoint(1.00f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪で降車", "Tokaido Shinkansen · Get off at Shin-Osaka"),
+                Waypoint(0.00f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka", placeRes = R.string.demo_nav_shinkansen_place),
+                Waypoint(0.35f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka", placeRes = R.string.demo_nav_shinkansen_place),
+                Waypoint(0.70f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪方面", "Tokaido Shinkansen · For Shin-Osaka", placeRes = R.string.demo_nav_shinkansen_place),
+                Waypoint(1.00f, NavigationManeuver.Transit, "東海道新幹線 · 新大阪で降車", "Tokaido Shinkansen · Get off at Shin-Osaka", placeRes = R.string.demo_nav_shinkansen_place),
             ),
         )
         3 -> RouteProfile(
@@ -174,18 +181,21 @@ internal object NavigationSimulationEngine {
             totalMinutes = 15f,
             originJa = "新宿",
             originEn = "Shinjuku",
+            originRes = R.string.demo_nav_car_origin_shinjuku,
             destinationJa = "調布",
             destinationEn = "Chofu",
+            destinationRes = R.string.demo_nav_car_dest_chofu,
             departureTime = "15:10",
             arrivalTime = "15:25",
             badgeQuery = "国道20号",
             badgeLabelJa = "国道20号",
             badgeLabelEn = "Route 20",
+            badgeLabelRes = R.string.demo_nav_car_route20_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 国道20号", "Straight · Route 20", nextTurnMeters = 800f),
-                Waypoint(0.36f, NavigationManeuver.TurnLeft, "左折 · 国道20号", "Turn left · Route 20", nextTurnMeters = 250f),
-                Waypoint(0.70f, NavigationManeuver.TurnRight, "右折 · 国道20号", "Turn right · Route 20", nextTurnMeters = 180f),
-                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 国道20号", "Near destination · Route 20", nextTurnMeters = 0f),
+                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 国道20号", "Straight · Route 20", nextTurnMeters = 800f, placeRes = R.string.demo_nav_car_route20_place),
+                Waypoint(0.36f, NavigationManeuver.TurnLeft, "左折 · 国道20号", "Turn left · Route 20", nextTurnMeters = 250f, placeRes = R.string.demo_nav_car_route20_place),
+                Waypoint(0.70f, NavigationManeuver.TurnRight, "右折 · 国道20号", "Turn right · Route 20", nextTurnMeters = 180f, placeRes = R.string.demo_nav_car_route20_place),
+                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 国道20号", "Near destination · Route 20", nextTurnMeters = 0f, placeRes = R.string.demo_nav_car_route20_place),
             ),
         )
         5 -> RouteProfile(
@@ -195,18 +205,21 @@ internal object NavigationSimulationEngine {
             totalMinutes = 12f,
             originJa = "渋谷",
             originEn = "Shibuya",
+            originRes = R.string.demo_nav_car_origin_shibuya,
             destinationJa = "二子玉川",
             destinationEn = "Futako-Tamagawa",
+            destinationRes = R.string.demo_nav_car_dest_futako,
             departureTime = "15:10",
             arrivalTime = "15:22",
             badgeQuery = "県道13号",
             badgeLabelJa = "県道13号",
             badgeLabelEn = "Pref. Route 13",
+            badgeLabelRes = R.string.demo_nav_car_pref13_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 県道13号", "Straight · Pref. Route 13", nextTurnMeters = 600f),
-                Waypoint(0.38f, NavigationManeuver.TurnLeft, "左折 · 県道13号", "Turn left · Pref. Route 13", nextTurnMeters = 200f),
-                Waypoint(0.74f, NavigationManeuver.TurnRight, "右折 · 県道13号", "Turn right · Pref. Route 13", nextTurnMeters = 120f),
-                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 県道13号", "Near destination · Pref. Route 13", nextTurnMeters = 0f),
+                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 県道13号", "Straight · Pref. Route 13", nextTurnMeters = 600f, placeRes = R.string.demo_nav_car_pref13_place),
+                Waypoint(0.38f, NavigationManeuver.TurnLeft, "左折 · 県道13号", "Turn left · Pref. Route 13", nextTurnMeters = 200f, placeRes = R.string.demo_nav_car_pref13_place),
+                Waypoint(0.74f, NavigationManeuver.TurnRight, "右折 · 県道13号", "Turn right · Pref. Route 13", nextTurnMeters = 120f, placeRes = R.string.demo_nav_car_pref13_place),
+                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 県道13号", "Near destination · Pref. Route 13", nextTurnMeters = 0f, placeRes = R.string.demo_nav_car_pref13_place),
             ),
         )
         8 -> RouteProfile(
@@ -216,18 +229,21 @@ internal object NavigationSimulationEngine {
             totalMinutes = 22f,
             originJa = "東京IC",
             originEn = "Tokyo IC",
+            originRes = R.string.demo_nav_car_origin_tokyo_ic,
             destinationJa = "横浜町田",
             destinationEn = "Yokohama",
+            destinationRes = R.string.demo_nav_car_dest_yokohama,
             departureTime = "15:10",
             arrivalTime = "15:32",
             badgeQuery = "東名高速道路 E1",
             badgeLabelJa = "東名高速",
             badgeLabelEn = "Tomei Expwy",
+            badgeLabelRes = R.string.demo_nav_car_expressway_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 東名高速道路 (E1)", "Straight · Tomei Expwy (E1)", nextTurnMeters = 2_000f),
-                Waypoint(0.38f, NavigationManeuver.SlightLeft, "斜め左 · 東名高速道路 (E1)", "Slight left · Tomei Expwy (E1)", nextTurnMeters = 1_200f),
-                Waypoint(0.76f, NavigationManeuver.TurnLeft, "左折 · 横浜町田出口 (E1)", "Exit left · Yokohama-Machida (E1)", nextTurnMeters = 500f),
-                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 東名高速道路 (E1)", "Near destination · Tomei Expwy (E1)", nextTurnMeters = 0f),
+                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 東名高速道路 (E1)", "Straight · Tomei Expwy (E1)", nextTurnMeters = 2_000f, placeRes = R.string.demo_nav_car_expressway_place),
+                Waypoint(0.38f, NavigationManeuver.SlightLeft, "斜め左 · 東名高速道路 (E1)", "Slight left · Tomei Expwy (E1)", nextTurnMeters = 1_200f, placeRes = R.string.demo_nav_car_expressway_place),
+                Waypoint(0.76f, NavigationManeuver.TurnLeft, "左折 · 横浜町田出口 (E1)", "Exit left · Yokohama-Machida (E1)", nextTurnMeters = 500f, placeRes = R.string.demo_nav_car_expressway_place),
+                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 東名高速道路 (E1)", "Near destination · Tomei Expwy (E1)", nextTurnMeters = 0f, placeRes = R.string.demo_nav_car_expressway_place),
             ),
         )
         9 -> RouteProfile(
@@ -237,18 +253,21 @@ internal object NavigationSimulationEngine {
             totalMinutes = 18f,
             originJa = "川崎浮島",
             originEn = "Kawasaki",
+            originRes = R.string.demo_nav_car_origin_kawasaki,
             destinationJa = "木更津金田",
             destinationEn = "Kisarazu",
+            destinationRes = R.string.demo_nav_car_dest_kisarazu,
             departureTime = "15:10",
             arrivalTime = "15:28",
             badgeQuery = "東京湾アクアライン有料道路",
             badgeLabelJa = "有料道路",
             badgeLabelEn = "Toll Road",
+            badgeLabelRes = R.string.demo_nav_car_toll_label,
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 東京湾アクアライン有料道路", "Straight · Aqua-Line Toll Road", nextTurnMeters = 1_500f),
-                Waypoint(0.40f, NavigationManeuver.SlightRight, "斜め右 · 東京湾アクアライン有料道路", "Slight right · Aqua-Line Toll Road", nextTurnMeters = 800f),
-                Waypoint(0.78f, NavigationManeuver.TurnRight, "右折 · 木更津金田出口 有料道路", "Exit right · Kisarazu-Kaneda Toll", nextTurnMeters = 300f),
-                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 東京湾アクアライン有料道路", "Near destination · Aqua-Line Toll Road", nextTurnMeters = 0f),
+                Waypoint(0.00f, NavigationManeuver.Straight, "直進 · 東京湾アクアライン有料道路", "Straight · Aqua-Line Toll Road", nextTurnMeters = 1_500f, placeRes = R.string.demo_nav_car_toll_place),
+                Waypoint(0.40f, NavigationManeuver.SlightRight, "斜め右 · 東京湾アクアライン有料道路", "Slight right · Aqua-Line Toll Road", nextTurnMeters = 800f, placeRes = R.string.demo_nav_car_toll_place),
+                Waypoint(0.78f, NavigationManeuver.TurnRight, "右折 · 木更津金田出口 有料道路", "Exit right · Kisarazu-Kaneda Toll", nextTurnMeters = 300f, placeRes = R.string.demo_nav_car_toll_place),
+                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 東京湾アクアライン有料道路", "Near destination · Aqua-Line Toll Road", nextTurnMeters = 0f, placeRes = R.string.demo_nav_car_toll_place),
             ),
         )
         4 -> RouteProfile(
@@ -278,16 +297,18 @@ internal object NavigationSimulationEngine {
             totalMinutes = 35f,
             originJa = "池袋",
             originEn = "Ikebukuro",
+            originRes = R.string.demo_nav_walk_origin,
             destinationJa = "新宿",
             destinationEn = "Shinjuku",
+            destinationRes = R.string.demo_nav_walk_dest,
             departureTime = "9:03",
             arrivalTime = "9:38",
             waypoints = listOf(
-                Waypoint(0.00f, NavigationManeuver.Straight, "東に進む", "Head east", nextTurnMeters = 400f),
-                Waypoint(0.28f, NavigationManeuver.Straight, "東に進む", "Head east", nextTurnMeters = 250f),
-                Waypoint(0.56f, NavigationManeuver.Straight, "南に進む", "Head south", nextTurnMeters = 180f),
-                Waypoint(0.82f, NavigationManeuver.TurnLeft, "左折 · 明治通り", "Turn left · Meiji-dori", nextTurnMeters = 100f),
-                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 新宿", "Near destination · Shinjuku", nextTurnMeters = 0f),
+                Waypoint(0.00f, NavigationManeuver.Straight, "東に進む", "Head east", nextTurnMeters = 400f, placeRes = R.string.demo_nav_walk_heading),
+                Waypoint(0.28f, NavigationManeuver.Straight, "東に進む", "Head east", nextTurnMeters = 250f, placeRes = R.string.demo_nav_walk_heading),
+                Waypoint(0.56f, NavigationManeuver.Straight, "南に進む", "Head south", nextTurnMeters = 180f, placeRes = R.string.demo_nav_walk_heading),
+                Waypoint(0.82f, NavigationManeuver.TurnLeft, "左折 · 明治通り", "Turn left · Meiji-dori", nextTurnMeters = 100f, placeRes = R.string.demo_nav_walk_place),
+                Waypoint(1.00f, NavigationManeuver.Destination, "目的地付近 · 新宿", "Near destination · Shinjuku", nextTurnMeters = 0f, placeRes = R.string.demo_nav_walk_dest),
             ),
         )
     }
@@ -356,7 +377,11 @@ internal object NavigationSimulationEngine {
                 NavigationRouteBadges.findRail(listOf(query))
             }
         }
-        val badgeLabel = if (isJa) spec.badgeLabelJa else spec.badgeLabelEn
+        val badgeLabel = if (context != null && spec.badgeLabelRes != null) {
+            text(spec.badgeLabelRes, spec.badgeLabelEn.orEmpty())
+        } else {
+            if (isJa) spec.badgeLabelJa else spec.badgeLabelEn
+        }
         val routeBadge = if (rawBadge != null && !badgeLabel.isNullOrBlank()) {
             rawBadge.copy(label = badgeLabel)
         } else {
@@ -365,9 +390,21 @@ internal object NavigationSimulationEngine {
 
         val departureLabel = spec.departureTime.takeIf { it.isNotBlank() }?.let { "$it $depSuffix" } ?: ""
         val arrivalLabel = spec.arrivalTime.takeIf { it.isNotBlank() }?.let { "$it $arrSuffix" } ?: ""
-        val placeName = if (isJa) wp.placeJa else wp.placeEn
-        val originCode = if (isJa) spec.originJa else spec.originEn
-        val destinationCode = if (isJa) spec.destinationJa else spec.destinationEn
+        val placeName = if (context != null && wp.placeRes != null) {
+            text(wp.placeRes, wp.placeEn)
+        } else {
+            if (isJa) wp.placeJa else wp.placeEn
+        }
+        val originCode = if (context != null && spec.originRes != null) {
+            text(spec.originRes, spec.originEn)
+        } else {
+            if (isJa) spec.originJa else spec.originEn
+        }
+        val destinationCode = if (context != null && spec.destinationRes != null) {
+            text(spec.destinationRes, spec.destinationEn)
+        } else {
+            if (isJa) spec.destinationJa else spec.destinationEn
+        }
 
         if (spec.totalStops != null) {
             val remStops = if (p >= 0.999f) {
