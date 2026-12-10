@@ -483,9 +483,9 @@
     <string name="demo_nav_bus_label">Toei Bus 01</string>
     <string name="demo_nav_bus_place">Get off at Shimbashi</string>
     <string name="font_target_language">Font language</string>
-    <string name="font_alnum_priority_title">Priority for alphanumeric &amp; other characters</string>
-    <string name="font_alnum_priority_english">Alphanumeric font first</string>
-    <string name="font_alnum_priority_local">Other characters first</string>
+    <string name="font_alnum_priority_title">Font for alphanumeric text</string>
+    <string name="font_alnum_priority_english">Use English font</string>
+    <string name="font_alnum_priority_local">Match each language</string>
     <string name="typography">Typography</string>
     <string name="typography_description">Roboto Flex and custom fonts</string>
     <string name="font_target_activity">Activity</string>

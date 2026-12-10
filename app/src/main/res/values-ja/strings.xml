@@ -483,9 +483,9 @@
     <string name="demo_nav_bus_label">都01系統</string>
     <string name="demo_nav_bus_place">新橋駅前で降車</string>
     <string name="font_target_language">言語ごとのフォント</string>
-    <string name="font_alnum_priority_title">英数字とそれ以外の文字の優先設定</string>
-    <string name="font_alnum_priority_english">英数字のフォントを優先</string>
-    <string name="font_alnum_priority_local">それ以外の文字を優先</string>
+    <string name="font_alnum_priority_title">英数字に使うフォント</string>
+    <string name="font_alnum_priority_english">English設定を優先</string>
+    <string name="font_alnum_priority_local">各言語に統一</string>
     <string name="typography">字体・フォント</string>
     <string name="typography_description">Roboto Flex・カスタムフォント</string>
     <string name="font_target_activity">対象のアクティビティ</string>

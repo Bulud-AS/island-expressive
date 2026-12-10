@@ -483,9 +483,9 @@
     <string name="demo_nav_bus_label">都01路</string>
     <string name="demo_nav_bus_place">在新桥站前下车</string>
     <string name="font_target_language">按语言设置字体</string>
-    <string name="font_alnum_priority_title">字母数字与其他字符优先级</string>
-    <string name="font_alnum_priority_english">字母与数字优先</string>
-    <string name="font_alnum_priority_local">其他字符优先</string>
+    <string name="font_alnum_priority_title">字母与数字使用的字体</string>
+    <string name="font_alnum_priority_english">优先 English 设置</string>
+    <string name="font_alnum_priority_local">统一为当前语言</string>
     <string name="typography">字体与字形</string>
     <string name="typography_description">Roboto Flex 与自定义字体</string>
     <string name="font_target_activity">目标活动</string>

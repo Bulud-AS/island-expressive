@@ -483,9 +483,9 @@
     <string name="demo_nav_bus_label">Bus Toei 01</string>
     <string name="demo_nav_bus_place">Bajar en Shimbashi</string>
     <string name="font_target_language">Fuente por idioma</string>
-    <string name="font_alnum_priority_title">Prioridad para alfanuméricos y otros caracteres</string>
-    <string name="font_alnum_priority_english">Alfanuméricos primero</string>
-    <string name="font_alnum_priority_local">Otros caracteres primero</string>
+    <string name="font_alnum_priority_title">Fuente para alfanuméricos</string>
+    <string name="font_alnum_priority_english">Usar fuente inglesa</string>
+    <string name="font_alnum_priority_local">Unificar por idioma</string>
     <string name="typography">Tipografía</string>
     <string name="typography_description">Roboto Flex y fuentes personalizadas</string>
     <string name="font_target_activity">Actividad</string>
