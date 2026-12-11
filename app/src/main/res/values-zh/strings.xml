@@ -533,7 +533,8 @@
     <string name="font_importing">正在导入…</string>
     <string name="font_custom_files_empty">尚未添加自定义字体</string>
     <string name="font_import_success">已添加并应用“%1$s”</string>
-    <string name="font_import_error_too_large">文件过大（最大 32 MB）</string>
+    <string name="font_import_error_too_large">字体大小超出 Android 可加载的范围</string>
+    <string name="font_import_error_storage">设备空间不足，无法导入字体</string>
     <string name="font_import_error_format">请选择 .ttf、.otf 或 .ttc 字体文件</string>
     <string name="font_import_error_invalid">无法加载该字体文件</string>
     <string name="font_import_error_unreadable">无法打开所选文件</string>

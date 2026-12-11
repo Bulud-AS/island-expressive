@@ -8,10 +8,17 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
-import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -871,6 +878,7 @@ internal object FontStylePreferences {
 internal enum class CustomFontImportError {
     Unreadable,
     TooLarge,
+    InsufficientStorage,
     UnsupportedFormat,
     InvalidFont,
 }
@@ -882,7 +890,54 @@ internal sealed interface CustomFontImportResult {
 
 internal object CustomFontStorage {
     private const val FontsDirName = "custom_fonts"
-    internal const val MaxFontSizeBytes = 32L * 1024L * 1024L
+    // Android's file-backed Font.Builder maps to a ByteBuffer, whose index is an Int.
+    private const val PlatformFontBytes = 2_147_483_647L
+    private const val StorageReserveBytes = 64L * 1024L * 1024L
+    private const val StorageCheckBytes = 1024L * 1024L
+
+    internal class ImportRejected(val reason: CustomFontImportError) : java.io.IOException(reason.name)
+
+    internal fun copyFont(
+        input: InputStream,
+        output: OutputStream,
+        usableBytes: () -> Long,
+        checkCancelled: () -> Unit = {},
+    ): ByteArray {
+        val header = ByteArray(4)
+        var offset = 0
+        while (offset < header.size) {
+            checkCancelled()
+            val count = input.read(header, offset, header.size - offset)
+            if (count < 0) throw ImportRejected(CustomFontImportError.UnsupportedFormat)
+            if (count == 0) throw ImportRejected(CustomFontImportError.Unreadable)
+            offset += count
+        }
+        if (!isSupportedFontHeader(header)) throw ImportRejected(CustomFontImportError.UnsupportedFormat)
+
+        var totalBytes = 0L
+        var remaining = 0L
+        fun append(bytes: ByteArray, count: Int) {
+            if (totalBytes + count > PlatformFontBytes) throw ImportRejected(CustomFontImportError.TooLarge)
+            if (remaining < count) {
+                remaining = (usableBytes() - StorageReserveBytes).coerceIn(0L, StorageCheckBytes)
+                if (remaining < count) throw ImportRejected(CustomFontImportError.InsufficientStorage)
+            }
+            output.write(bytes, 0, count)
+            totalBytes += count
+            remaining -= count
+        }
+
+        append(header, header.size)
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            checkCancelled()
+            val count = input.read(buffer)
+            if (count == -1) break
+            if (count == 0) throw ImportRejected(CustomFontImportError.Unreadable)
+            append(buffer, count)
+        }
+        return header
+    }
 
     /**
      * Checks OpenType / TrueType magic bytes:
@@ -930,65 +985,58 @@ internal object CustomFontStorage {
         }
     }
 
-    fun importFromUri(context: Context, prefs: SharedPreferences, uri: Uri): CustomFontImportResult {
+    suspend fun importFromUri(context: Context, prefs: SharedPreferences, uri: Uri): CustomFontImportResult {
+        val coroutine = currentCoroutineContext()
         val rawName = queryDisplayName(context, uri)
-        val dir = File(context.applicationContext.filesDir, FontsDirName).apply { mkdirs() }
-        val tempFile = File(dir, "tmp_${UUID.randomUUID()}.font")
-        val header = ByteArray(4)
-        var headerCount = 0
-        var totalBytes = 0L
-        try {
+        val dir = File(context.applicationContext.filesDir, FontsDirName)
+        var temporary: File? = null
+        var destination: File? = null
+        var imported = false
+        return try {
+            if (!dir.isDirectory && !dir.mkdirs()) return CustomFontImportResult.Failure(CustomFontImportError.Unreadable)
+            if (dir.usableSpace <= StorageReserveBytes) return CustomFontImportResult.Failure(CustomFontImportError.InsufficientStorage)
+            val staged = File.createTempFile("font-", ".tmp", dir)
+            temporary = staged
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return CustomFontImportResult.Failure(CustomFontImportError.Unreadable)
-            stream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        if (headerCount < 4) {
-                            val toCopy = minOf(read, 4 - headerCount)
-                            System.arraycopy(buffer, 0, header, headerCount, toCopy)
-                            headerCount += toCopy
-                        }
-                        totalBytes += read
-                        if (totalBytes > MaxFontSizeBytes) {
-                            tempFile.delete()
-                            return CustomFontImportResult.Failure(CustomFontImportError.TooLarge)
-                        }
-                        output.write(buffer, 0, read)
-                    }
+            val header = stream.use { input ->
+                staged.outputStream().use { output ->
+                    copyFont(input, output, { dir.usableSpace }, coroutine::ensureActive)
                 }
             }
-            if (headerCount < 4 || !isSupportedFontHeader(header, headerCount)) {
-                tempFile.delete()
-                return CustomFontImportResult.Failure(CustomFontImportError.UnsupportedFormat)
-            }
-            val valid = isLoadableFont(tempFile)
-            if (!valid) {
-                tempFile.delete()
-                return CustomFontImportResult.Failure(CustomFontImportError.InvalidFont)
-            }
+            coroutine.ensureActive()
+            if (!isLoadableFont(staged)) return CustomFontImportResult.Failure(CustomFontImportError.InvalidFont)
             val id = "font_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
-            val ext = extensionFrom(rawName, header)
-            val fileName = "$id.$ext"
-            val destFile = File(dir, fileName)
-            if (!tempFile.renameTo(destFile)) {
-                tempFile.copyTo(destFile, overwrite = true)
-                tempFile.delete()
+            val fileName = "$id.${extensionFrom(rawName, header)}"
+            val target = File(dir, fileName)
+            destination = target
+            // The temporary file is already on the same storage volume: don't copy a
+            // large file again merely to rename it.
+            try {
+                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(staged.toPath(), target.toPath())
             }
             val entry = ImportedFontEntry(
                 id = id,
                 displayName = sanitizeDisplayName(rawName),
                 fileName = fileName,
-                filePath = destFile.absolutePath,
+                filePath = target.absolutePath,
                 importedAt = System.currentTimeMillis(),
             )
             FontStylePreferences.addImportedFont(prefs, entry)
-            return CustomFontImportResult.Success(entry)
-        } catch (_: Throwable) {
-            tempFile.delete()
-            return CustomFontImportResult.Failure(CustomFontImportError.Unreadable)
+            imported = true
+            CustomFontImportResult.Success(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (rejected: ImportRejected) {
+            CustomFontImportResult.Failure(rejected.reason)
+        } catch (_: Exception) {
+            CustomFontImportResult.Failure(if (dir.usableSpace <= StorageReserveBytes)
+                CustomFontImportError.InsufficientStorage else CustomFontImportError.Unreadable)
+        } finally {
+            temporary?.delete()
+            if (!imported) destination?.delete()
         }
     }
 

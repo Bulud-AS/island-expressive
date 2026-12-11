@@ -20,8 +20,8 @@ android {
         applicationId = "jp.bulud.island"
         minSdk = 29
         targetSdk = 36
-        versionCode = 80
-        versionName = "1.2.2"
+        versionCode = 81
+        versionName = "1.2.3"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

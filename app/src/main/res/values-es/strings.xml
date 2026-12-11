@@ -533,7 +533,8 @@
     <string name="font_importing">Importando…</string>
     <string name="font_custom_files_empty">Aún no hay fuentes personalizadas</string>
     <string name="font_import_success">Se añadió y aplicó «%1$s»</string>
-    <string name="font_import_error_too_large">El archivo es demasiado grande (máx. 32 MB)</string>
+    <string name="font_import_error_too_large">La fuente supera el tamaño que Android puede cargar</string>
+    <string name="font_import_error_storage">No hay espacio suficiente para importar esta fuente</string>
     <string name="font_import_error_format">Elige un archivo de fuente .ttf, .otf o .ttc</string>
     <string name="font_import_error_invalid">No se pudo cargar este archivo de fuente</string>
     <string name="font_import_error_unreadable">No se pudo abrir el archivo seleccionado</string>

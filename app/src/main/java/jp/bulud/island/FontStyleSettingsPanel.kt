@@ -100,6 +100,7 @@ internal fun FontStyleSettingsPanel(
                 is CustomFontImportResult.Failure -> {
                     val messageRes = when (result.error) {
                         CustomFontImportError.TooLarge -> R.string.font_import_error_too_large
+                        CustomFontImportError.InsufficientStorage -> R.string.font_import_error_storage
                         CustomFontImportError.UnsupportedFormat -> R.string.font_import_error_format
                         CustomFontImportError.InvalidFont -> R.string.font_import_error_invalid
                         CustomFontImportError.Unreadable -> R.string.font_import_error_unreadable
