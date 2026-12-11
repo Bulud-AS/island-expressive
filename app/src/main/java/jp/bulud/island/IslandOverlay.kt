@@ -1532,7 +1532,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val queueSize = visibleMediaQueue(MusicListener.playQueue.value)?.tracks?.size ?: 0
         val panels = visibleMusicAccessories(IslandPanelPreferences.musicPanels.value, queueSize > 1)
         val accessoryLayout = if (showOutputSwitcher) panels.joinToString("+") { it.name.lowercase() }.ifEmpty { "unavailable" } else "closed"
-        return "musicAccessories=$accessoryLayout mediaQueueItems=$queueSize roundness=${IslandPanelPreferences.roundness.value} hardware=${view.isHardwareAccelerated} preferredHz=${params.preferredRefreshRate} drawHz=$measuredDrawHz visible=$shown expanded=$expanded noMoveAnimation=$noMoveAnimation widthDp=${drawnWidth / density} heightDp=${drawnHeight / density} opens=$openCount openReason=$lastOpenReason dismissed=$lastDismissReason centerErrorPx=$maxCenterErrorPx geometrySamples=$geometrySamples inputWidthDp=${inputParams.width / density} inputHeightDp=${inputParams.height / density} primary=${primary()?.name ?: "none"} placement=${placement.name} panelCenterPx=$panelCenter rowCenterPx=$rowCenter cutoutCenterPx=${cutout?.exactCenterX()} companions=$companion stackedCompanion=${stacked?.name ?: "none"} detailsOffsetDp=${if (stacked != null) stackedOffsetPx() / density else 0f}"
+        return "musicAccessories=$accessoryLayout mediaQueueItems=$queueSize roundnessCompact=${IslandPanelPreferences.roundness.value.compact} roundnessExpanded=${IslandPanelPreferences.roundness.value.expanded} hardware=${view.isHardwareAccelerated} preferredHz=${params.preferredRefreshRate} drawHz=$measuredDrawHz visible=$shown expanded=$expanded noMoveAnimation=$noMoveAnimation widthDp=${drawnWidth / density} heightDp=${drawnHeight / density} opens=$openCount openReason=$lastOpenReason dismissed=$lastDismissReason centerErrorPx=$maxCenterErrorPx geometrySamples=$geometrySamples inputWidthDp=${inputParams.width / density} inputHeightDp=${inputParams.height / density} primary=${primary()?.name ?: "none"} placement=${placement.name} panelCenterPx=$panelCenter rowCenterPx=$rowCenter cutoutCenterPx=${cutout?.exactCenterX()} companions=$companion stackedCompanion=${stacked?.name ?: "none"} detailsOffsetDp=${if (stacked != null) stackedOffsetPx() / density else 0f}"
     }
     fun remove() {
         cancelInputGesture(); motionScope.cancel()
@@ -2192,7 +2192,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 fun cornerRadius(size: Size): Float {
                     val compact = min(size.width, size.height) * 0.5f
                     val detail = min(compact, min(size.width, baseExpandedPx) * 0.12f)
-                    return islandPanelRadius(size.width, size.height, lerpFloat(compact, detail, expansion()), roundness)
+                    val amount = expansion()
+                    return islandPanelRadius(size.width, size.height, lerpFloat(compact, detail, amount), roundness.atExpansion(amount))
                 }
                 CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
                     val panelMotion = if (panel == IslandFeature.Call) callMotion else neighborExit
@@ -2236,7 +2237,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             Color.Black,
                             topLeft = Offset((size.width - width) / 2f, 0f),
                             size = Size(width, size.height),
-                            cornerRadius = CornerRadius(islandPanelRadius(width, size.height, min(width, size.height) / 2f, roundness)),
+                            cornerRadius = CornerRadius(islandPanelRadius(width, size.height, min(width, size.height) / 2f, roundness.compact)),
                             alpha = (chargingVisibility / 0.4f).coerceIn(0f, 1f),
                         )
                     } else if (panel == IslandFeature.Charging || m == 0f) {
@@ -3396,29 +3397,27 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             LyricsRepository.hasJapaneseTitle(initial)
         ) return initial
         val trackLyrics by LyricsRepository.current.collectAsState()
-        val currentKey = LyricsRepository.buildTrackKey(state.title, state.artist, state.duration)
+        val currentKey = state.lyricsRequest()?.identity()
         return trackLyrics.localizedTitle.takeIf { trackLyrics.trackKey == currentKey && it.isNotBlank() } ?: initial
     }
 
     @Composable
-    private fun syncedLyricLine(lyrics: SyncedLyrics?, clock: LyricClock?): LyricFrame? {
-        var line by remember(lyrics, clock) {
-            mutableStateOf(lyrics?.frameAt(clock?.positionAt(android.os.SystemClock.elapsedRealtime()) ?: -1L))
+    private fun syncedLyricLine(lyrics: SyncedLyrics?, clock: LyricClock?, mode: LyricSyncMode): LyricFrame? {
+        val word = mode == LyricSyncMode.Word
+        var line by remember(lyrics, clock, word) {
+            mutableStateOf(lyrics?.frameAt(clock?.positionAt(android.os.SystemClock.elapsedRealtime()) ?: -1L, word))
         }
-        LaunchedEffect(lyrics, clock) {
+        LaunchedEffect(lyrics, clock, word) {
             if (lyrics == null || clock == null) return@LaunchedEffect
             while (true) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val position = clock.positionAt(now)
-                line = lyrics.frameAt(position)
-                val next = lyrics.nextCueAfter(position) ?: break
+                line = lyrics.frameAt(position, word)
+                val next = lyrics.nextCueAfter(position, word) ?: break
                 val waitMs = clock.waitUntil(next, now) ?: break
-                // Wake just before the timestamp and apply the change on the first eligible
-                // display frame. Do not use a fixed polling interval or show a line early.
-                if (waitMs > 18L) delay(waitMs - 18L)
-                do {
-                    withFrameNanos { }
-                } while (clock.positionAt(android.os.SystemClock.elapsedRealtime()) < next)
+                // Scheduling uses the absolute playback timestamp. A delayed UI frame
+                // jumps straight to the current word rather than replaying old boundaries.
+                delay(waitMs)
             }
         }
         return line
@@ -3440,6 +3439,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val reduced = prefs.getBoolean("reduce", false)
         val albumSize = (40f * albumFrame.scale).coerceIn(32f, 54f)
         val lyricsEnabled by LyricsPreferences.enabled.collectAsState()
+        val lyricsMode by LyricsPreferences.mode.collectAsState()
         val reserveLyricsSpace = lyricsEnabled && state.preview?.music == null && !state.local
         val lyricLineLimit = 3
         val lyricsStyle = MaterialTheme.typography.bodySmall
@@ -3465,9 +3465,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     val displayTitle = musicDisplayTitle().ifBlank { stringResource(R.string.no_track_playing) }
                     val trackLyrics by LyricsRepository.current.collectAsState()
                     val activeLyric = if (reserveLyricsSpace &&
-                        trackLyrics.trackKey == LyricsRepository.buildTrackKey(state.title, state.artist, state.duration)
+                        trackLyrics.trackKey == state.lyricsRequest()?.identity()
                     ) {
-                        syncedLyricLine(trackLyrics.lyrics, state.lyricClock)
+                        syncedLyricLine(trackLyrics.forMode(lyricsMode), state.lyricClock, lyricsMode)
                     } else null
                     val displaySubtitle = when {
                         state.preview?.music != null -> state.artist
@@ -3498,7 +3498,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                                 Text(
                                     buildAnnotatedString {
                                         append(displaySubtitle)
-                                        activeLyric.activeWord?.let { word ->
+                                        activeLyric.activeWords.forEach { word ->
                                             addStyle(SpanStyle(color = colors.primary), word.startChar, word.endChar)
                                         }
                                     },

@@ -20,7 +20,7 @@ android {
         applicationId = "jp.bulud.island"
         minSdk = 29
         targetSdk = 36
-        versionCode = 79
+        versionCode = 80
         versionName = "1.2.2"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -281,6 +281,7 @@ class IslandService : Service() {
         NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
         LyricsPreferences.bind(this)
+        LyricsRepository.bind(this)
         IslandPanelPreferences.bind(this)
         MusicListener.ensureConnected(this)
         val audio = getSystemService(AudioManager::class.java)
@@ -322,13 +323,7 @@ class IslandService : Service() {
         scope.launch {
             var lyricLoad: Job? = null
             combine(
-                IslandBus.state.map { state ->
-                    if (state.local || state.title.isBlank() || (state.artist.isBlank() && state.albumTitle.isBlank())) null
-                    else LyricTrackRequest(
-                        state.title, state.artist, state.duration, state.lyricAlternateTitle, state.albumTitle,
-                        state.sourcePackage == MusicListener.AppleMusicPackage, state.appleCatalogId,
-                    )
-                }.distinctUntilChanged(),
+                IslandBus.state.map { it.lyricsRequest() }.distinctUntilChanged(),
                 LyricsPreferences.enabled,
             ) { track, enabled ->
                 if (enabled) track else null
@@ -339,10 +334,7 @@ class IslandService : Service() {
                     LyricsRepository.clearCurrent()
                 } else {
                     lyricLoad = launch {
-                        LyricsRepository.loadForTrack(
-                            track.title, track.artist, track.duration, track.alternateTitle, track.album,
-                            track.appleMusic, track.appleCatalogId,
-                        )
+                        LyricsRepository.loadForTrack(track)
                     }
                 }
             }
@@ -1458,7 +1450,7 @@ class IslandService : Service() {
         writer.println("paymentForeground=${DisplayPolicy.paymentForeground(state.foregroundPackage)}")
         writer.println("${MusicListener.diagnostics()} foregroundEventTime=${IslandBus.foregroundEventTime}")
         val lyricState = LyricsRepository.current.value
-        writer.println("syncedLyricCues=${lyricState.lyrics?.lines?.size ?: 0} wordSynced=${lyricState.lyrics?.hasWordTiming() == true} lyricLoadMs=${lyricState.loadMs ?: -1L}")
+        writer.println("syncedLyricCues=${lyricState.lyrics?.lines?.size ?: 0} wordSynced=${lyricState.lyrics?.hasWordTiming() == true} lyricLoadMs=${lyricState.loadMs ?: -1L} lyricSource=${lyricState.source} lyricMode=${LyricsPreferences.mode.value.key}")
     }
     override fun onDestroy() {
         if (AccessibilityControl.isSuspendedForPayPay(this)) {

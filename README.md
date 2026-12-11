@@ -19,9 +19,10 @@
 
 ## What's New in v1.2.2
 
-- Faster synced lyrics lookups, more flexible title and artist matching, and word-by-word lyrics on supported tracks. Japanese titles and lyrics are preferred when a verified match is available.
+- Faster synced lyrics lookups and more flexible title and artist matching. Previously fetched lyrics are cached on the device.
+- Choose **Synced** (line timing) or **Word Synced** under **Design → Music**. The default is line timing; unreliable or unavailable word timing falls back to line timing. Japanese titles and lyrics are preferred when a verified match is available.
 - Tap the live spectrum to open audio output options and, where supported by the player, the playback queue. Choose the panels under **Design → Music**.
-- Adjust Island corner roundness under **Design → Size and position**.
+- Adjust collapsed and expanded Island corner roundness independently under **Design → Size and position**.
 - Optional notifications for new GitHub releases are under **Design → General → Update notifications**. Updates are not installed automatically.
 
 Synced lyrics lookup uses LRCLIB and sends the track title, artist, album and/or duration as search metadata. For eligible Apple Music tracks, the app can look up a public song ID for a verified Japanese title.

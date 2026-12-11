@@ -8,6 +8,11 @@ import kotlin.math.min
 
 internal const val DefaultIslandRoundness = 100f
 internal val IslandRoundnessRange = 0f..150f
+internal data class IslandRoundness(val compact: Float = DefaultIslandRoundness, val expanded: Float = DefaultIslandRoundness) {
+    fun atExpansion(progress: Float): Float = compact + (expanded - compact) * progress.coerceIn(0f, 1f)
+}
+internal fun resolveIslandRoundness(legacy: Float, compact: Float?, expanded: Float?) =
+    IslandRoundness(clampIslandRoundness(compact ?: legacy), clampIslandRoundness(expanded ?: legacy))
 internal enum class MusicAccessory { Output, Queue }
 
 internal fun clampIslandRoundness(value: Float): Float =
@@ -40,16 +45,18 @@ internal fun musicAccessoryHeight(contentWidthDp: Float, panels: List<MusicAcces
 }
 
 internal object IslandPanelPreferences {
-    const val Radius = "island_roundness"
+    private const val LegacyRadius = "island_roundness"
+    private const val CompactRadius = "island_roundness_compact"
+    private const val ExpandedRadius = "island_roundness_expanded"
     const val Panels = "music_accessory_panels"
     private val defaults = MusicAccessory.entries.toSet()
-    private val roundnessState = MutableStateFlow(DefaultIslandRoundness)
+    private val roundnessState = MutableStateFlow(IslandRoundness())
     private val musicPanelsState = MutableStateFlow(defaults)
-    val roundness: StateFlow<Float> = roundnessState
+    val roundness: StateFlow<IslandRoundness> = roundnessState
     val musicPanels: StateFlow<Set<MusicAccessory>> = musicPanelsState
     private var bound: SharedPreferences? = null
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-        if (key == null || key == Radius || key == Panels) read(prefs)
+        if (key == null || key == LegacyRadius || key == CompactRadius || key == ExpandedRadius || key == Panels) read(prefs)
     }
 
     fun bind(context: Context) {
@@ -62,13 +69,22 @@ internal object IslandPanelPreferences {
     }
 
     private fun read(prefs: SharedPreferences) {
-        roundnessState.value = clampIslandRoundness(prefs.getFloat(Radius, DefaultIslandRoundness))
+        roundnessState.value = resolveIslandRoundness(
+            prefs.getFloat(LegacyRadius, DefaultIslandRoundness),
+            CompactRadius.takeIf(prefs::contains)?.let { prefs.getFloat(it, DefaultIslandRoundness) },
+            ExpandedRadius.takeIf(prefs::contains)?.let { prefs.getFloat(it, DefaultIslandRoundness) },
+        )
         val stored = prefs.getStringSet(Panels, null)
         musicPanelsState.value = if (stored == null) defaults else MusicAccessory.entries.filter { it.name in stored }.toSet()
     }
 
-    fun setRoundness(prefs: SharedPreferences, value: Float) {
-        prefs.edit().putFloat(Radius, clampIslandRoundness(value)).apply()
+    fun setRoundness(prefs: SharedPreferences, expanded: Boolean, value: Float) {
+        prefs.edit().putFloat(if (expanded) ExpandedRadius else CompactRadius, clampIslandRoundness(value)).apply()
+        read(prefs)
+    }
+
+    fun resetRoundness(prefs: SharedPreferences) {
+        prefs.edit().remove(LegacyRadius).remove(CompactRadius).remove(ExpandedRadius).apply()
         read(prefs)
     }
 

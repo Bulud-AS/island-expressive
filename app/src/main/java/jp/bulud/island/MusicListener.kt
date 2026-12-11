@@ -262,6 +262,7 @@ class MusicListener : NotificationListenerService() {
         var metadata = controller.metadata
         var playback = controller.playbackState
         var startedAt = 0L
+        val lyricTimeline = PlayerLyricTimeline<Triple<String, String, String>>()
         var queueTracks: List<MediaQueueTrack> = emptyList()
             private set
         fun reloadQueue() = setQueue(runCatching { controller.queue }.getOrNull())
@@ -523,13 +524,16 @@ class MusicListener : NotificationListenerService() {
             appleCatalogId = if (fromAppleMusic) LyricsRepository.appleCatalogSongId(
                 text(metadata, MediaMetadata.METADATA_KEY_MEDIA_ID), text(metadata, MediaMetadata.METADATA_KEY_MEDIA_URI),
             ) else null,
-            lyricClock = playback?.takeIf { it.position >= 0 }?.let {
-                val now = SystemClock.elapsedRealtime()
-                val rate = it.playbackSpeed.takeIf { speed -> speed.isFinite() && speed > 0f }
-                val sample = LyricClock(it.position, it.lastPositionUpdateTime.takeIf { time -> time in 1..now } ?: now,
-                    if (playing) rate ?: 1f else 0f)
-                if (trackChanged) sample else old.lyricClock?.reconcile(sample, now) ?: sample
-            },
+            lyricClock = entry?.lyricTimeline?.update(
+                track,
+                playback?.takeIf { it.position >= 0 }?.let {
+                    val rate = if (it.state == PlaybackState.STATE_PLAYING) {
+                        it.playbackSpeed.takeIf { speed -> speed.isFinite() && speed > 0f } ?: 1f
+                    } else 0f
+                    PlayerLyricSample(it.position, it.lastPositionUpdateTime, rate, duration)
+                },
+                SystemClock.elapsedRealtime(),
+            ),
             artist = artist, composer = composer,
             albumTitle = text(metadata, MediaMetadata.METADATA_KEY_ALBUM),
             artwork = scaledArt,

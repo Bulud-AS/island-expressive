@@ -572,7 +572,7 @@ class MainActivity : ComponentActivity() {
                                 onHorizontalChange = { horizontal = it; position() },
                                 onResetGeometry = {
                                     top = 8f; width = 208f; height = 48f; expandedHeight = 226f; horizontal = 0f
-                                    IslandPanelPreferences.setRoundness(prefs, DefaultIslandRoundness)
+                                    IslandPanelPreferences.resetRoundness(prefs)
                                     position()
                                 },
                                 onPaymentPreview = {
@@ -1039,6 +1039,27 @@ private fun DesignTab(
                 modifier = Modifier.fillMaxWidth(),
                 activeShape = MaterialShapes.Cookie6Sided.toShape(),
             )
+            if (lyricsEnabled) {
+                val lyricMode by LyricsPreferences.mode.collectAsState()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.lyrics_sync_mode), style = MaterialTheme.typography.titleSmall)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        LyricSyncMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = lyricMode == mode,
+                                onClick = { LyricsPreferences.setMode(lyricsContext, mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index, LyricSyncMode.entries.size),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(if (mode == LyricSyncMode.Line)
+                                    R.string.lyrics_mode_line else R.string.lyrics_mode_word))
+                            }
+                        }
+                    }
+                    Text(stringResource(R.string.lyrics_mode_hint), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             return
         }
         DesignCategory.Maps -> {
@@ -1092,14 +1113,18 @@ private fun DesignTab(
                 },
             )
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 6)
-                SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 6)
-                SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 6)
-                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 158f..340f, onExpandedHeightChange, 3, 6)
-                SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 6)
+                SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 7)
+                SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 7)
+                SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 7)
+                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 158f..340f, onExpandedHeightChange, 3, 7)
+                SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 7)
                 SegmentedSliderItem(
-                    stringResource(R.string.island_roundness), roundness, IslandRoundnessRange,
-                    { IslandPanelPreferences.setRoundness(prefs, it) }, 5, 6, valueLabel = "${roundness.toInt()}%",
+                    stringResource(R.string.island_roundness_compact), roundness.compact, IslandRoundnessRange,
+                    { IslandPanelPreferences.setRoundness(prefs, expanded = false, value = it) }, 5, 7, valueLabel = "${roundness.compact.toInt()}%",
+                )
+                SegmentedSliderItem(
+                    stringResource(R.string.island_roundness_expanded), roundness.expanded, IslandRoundnessRange,
+                    { IslandPanelPreferences.setRoundness(prefs, expanded = true, value = it) }, 6, 7, valueLabel = "${roundness.expanded.toInt()}%",
                 )
             }
         }

@@ -28,7 +28,9 @@ private val KanaRegex = Regex("""[\u3041-\u3096\u30A1-\u30FA\uFF66-\uFF9D]""")
 private val HanRegex = Regex("""\p{IsHan}""")
 
 internal data class LyricWord(val startMs: Long, val endMs: Long?, val startChar: Int, val endChar: Int)
-internal data class LyricFrame(val text: String, val activeWord: LyricWord? = null)
+internal data class LyricFrame(val text: String, val activeWords: List<LyricWord> = emptyList()) {
+    val activeWord: LyricWord? = activeWords.lastOrNull()
+}
 internal data class LrcLine(val timeMs: Long, val text: String, val endMs: Long? = null, val words: List<LyricWord> = emptyList())
 
 internal data class SyncedLyrics(
@@ -52,58 +54,208 @@ internal data class SyncedLyrics(
 
     fun hasWordTiming(): Boolean = lines.any { it.words.isNotEmpty() }
 
-    private fun coveringLine(positionMs: Long, next: Int): LrcLine? {
-        var index = next - 1
-        while (index >= 0) {
-            val line = lines[index--]
-            // Only an explicitly blank cue suppresses the last lyric.
-            if (line.text.isNotBlank() || line.endMs == null || positionMs < line.endMs) return line
+    // Explicit overlapping rows (duets, backing vocals) may outlive a later row.
+    private val furthestEnd = LongArray(lines.size).also { ends ->
+        var end = -1L
+        lines.forEachIndexed { index, line ->
+            if (line.text.isNotBlank()) end = maxOf(end, line.endMs ?: -1L)
+            ends[index] = end
         }
-        return null
     }
 
-    private fun activeWord(line: LrcLine, positionMs: Long): LyricWord? =
-        if (line.endMs == null || positionMs < line.endMs) {
-            line.words.lastOrNull { it.startMs <= positionMs }
-                ?.takeIf { it.endMs == null || positionMs < it.endMs }
-        } else null
+    private fun visibleLines(positionMs: Long, next: Int): List<LrcLine> {
+        var index = next - 1
+        var fallback: LrcLine? = null
+        val active = ArrayList<LrcLine>(3)
+        while (index >= 0) {
+            val line = lines[index]
+            if (line.text.isBlank()) {
+                val blankIsActive = line.endMs?.let { positionMs < it } ?: (index == next - 1)
+                if (blankIsActive) {
+                    val lastLine = fallback ?: return listOf(line)
+                    return active.asReversed().ifEmpty { listOf(lastLine) }
+                }
+            } else {
+                if (fallback == null) fallback = line
+                val currentGroup = line.timeMs == fallback.timeMs
+                if (line.endMs?.let { positionMs < it } ?: currentGroup) {
+                    active.add(line)
+                    if (active.size == 3) break
+                }
+            }
+            index--
+            if (fallback != null && index >= 0 && lines[index].timeMs != fallback.timeMs && furthestEnd[index] <= positionMs) break
+        }
+        return if (active.isEmpty()) listOfNotNull(fallback) else active.asReversed()
+    }
 
-    fun frameAt(positionMs: Long): LyricFrame? = coveringLine(positionMs, nextIndex(positionMs))
-        ?.takeIf { it.text.isNotBlank() }?.let { LyricFrame(it.text, activeWord(it, positionMs)) }
+    private fun wordEnd(line: LrcLine, index: Int): Long? =
+        line.words[index].endMs ?: (index + 1 until line.words.size).firstNotNullOfOrNull {
+            line.words[it].startMs.takeIf { start -> start > line.words[index].startMs }
+        } ?: line.endMs
+
+    private fun activeWords(line: LrcLine, positionMs: Long): List<LyricWord> {
+        if (line.endMs?.let { positionMs >= it } == true) return emptyList()
+        val words = ArrayList<LyricWord>(2)
+        for ((i, word) in line.words.withIndex()) {
+            if (word.startMs > positionMs) break
+            if (wordEnd(line, i)?.let { positionMs < it } != false) words.add(word)
+        }
+        return words
+    }
+
+    fun frameAt(positionMs: Long, highlightWords: Boolean = true): LyricFrame? {
+        val visible = visibleLines(positionMs, nextIndex(positionMs)).filter { it.text.isNotBlank() }
+        if (visible.isEmpty()) return null
+        val active = mutableListOf<LyricWord>()
+        val text = buildString {
+            for (line in visible) {
+                if (isNotEmpty()) append('\n')
+                val offset = length
+                append(line.text)
+                if (highlightWords) activeWords(line, positionMs).forEach {
+                    active.add(if (offset == 0) it else it.copy(startChar = it.startChar + offset, endChar = it.endChar + offset))
+                }
+            }
+        }
+        return LyricFrame(text, active)
+    }
 
     fun lineAt(positionMs: Long): String? = frameAt(positionMs)?.text
 
-    fun nextCueAfter(positionMs: Long): Long? {
+    fun nextCueAfter(positionMs: Long, highlightWords: Boolean = true): Long? {
         val next = nextIndex(positionMs)
-        val current = coveringLine(positionMs, next)
-        return sequenceOf(
-            lines.getOrNull(next)?.timeMs,
-            current?.endMs,
-            current?.takeIf { it.text.isNotBlank() && (it.endMs == null || positionMs < it.endMs) }
-                ?.words?.firstOrNull { it.startMs > positionMs }?.startMs,
-            current?.takeIf { it.text.isNotBlank() }?.let { activeWord(it, positionMs)?.endMs },
-        ).filterNotNull().filter { it > positionMs }.minOrNull()
+        var nearest = lines.getOrNull(next)?.timeMs
+        fun consider(time: Long?) {
+            if (time != null && time > positionMs && (nearest?.let { time < it } != false)) nearest = time
+        }
+        for (line in visibleLines(positionMs, next)) {
+            consider(line.endMs)
+            if (!highlightWords || line.text.isBlank() || line.endMs?.let { positionMs >= it } == true) continue
+            for ((i, word) in line.words.withIndex()) {
+                if (word.startMs > positionMs) {
+                    consider(word.startMs)
+                    break
+                }
+                consider(wordEnd(line, i))
+            }
+        }
+        return nearest
+    }
+}
+
+/**
+ * Some converted word-level files pin a whole sung phrase to a burst of tiny timestamps.
+ * That is different from one short syllable, intentional overlap, or a fast rap phrase.
+ * Never invent the missing timing by stretching words. Keep the lyric text and use line
+ * timing (from the same record when available) if the word grid is not trustworthy.
+ */
+internal object LyricWordTimingQuality {
+    private fun collapsed(line: LrcLine): Boolean {
+        val words = line.words.filter { word ->
+            word.startChar >= 0 && word.endChar <= line.text.length &&
+                word.startChar < word.endChar &&
+                (word.startChar until word.endChar).any { line.text[it].isLetterOrDigit() }
+        }
+        if (words.size < 4) return false
+        val gaps = words.zipWithNext { a, b -> b.startMs - a.startMs }
+        val span = words.last().startMs - words.first().startMs
+        return span < (words.size - 1) * 74L &&
+            gaps.count { it < 75L } * 3 >= gaps.size * 2 &&
+            gaps.count { it <= 58L } * 2 >= gaps.size
+    }
+
+    fun widespread(lyrics: SyncedLyrics): Boolean {
+        var timed = 0
+        var bad = 0
+        for (line in lyrics.lines) {
+            if (line.words.size < 4) continue
+            timed++
+            if (collapsed(line)) bad++
+        }
+        return bad >= 4 && bad * 8 >= timed
+    }
+
+    fun sanitize(lyrics: SyncedLyrics, lineFallback: SyncedLyrics? = null): SyncedLyrics {
+        if (!lyrics.hasWordTiming()) return lyrics
+        if (widespread(lyrics)) {
+            val baseline = lineFallback?.takeIf { comparable(lyrics, it) } ?: lyrics
+            return SyncedLyrics(baseline.lines.map { it.copy(words = emptyList()) })
+        }
+        var changed = false
+        val clean = lyrics.lines.map {
+            if (!collapsed(it)) it else it.copy(words = emptyList()).also { changed = true }
+        }
+        return if (changed) SyncedLyrics(clean) else lyrics
+    }
+
+    fun comparable(words: SyncedLyrics, lines: SyncedLyrics): Boolean {
+        val wordsEnd = words.lines.lastOrNull { it.text.isNotBlank() }?.timeMs ?: return false
+        val linesEnd = lines.lines.lastOrNull { it.text.isNotBlank() }?.timeMs ?: return false
+        if (abs(wordsEnd - linesEnd) > 12_000L) return false
+        fun key(value: String) = value.lowercase().filter(Char::isLetterOrDigit)
+        val keys = lines.lines.map { key(it.text) }.filter(String::isNotBlank).toHashSet()
+        val nonBlank = words.lines.filter { it.text.isNotBlank() }
+        return nonBlank.isNotEmpty() && nonBlank.count { key(it.text) in keys } * 2 >= nonBlank.size
     }
 }
 
 // Anchor to the player's monotonic timestamp, not the slower overlay refresh.
-data class LyricClock(val position: Long, val sampledAt: Long, val speed: Float) {
+data class LyricClock(val position: Long, val sampledAt: Long, val speed: Float, val duration: Long = 0L) {
     fun positionAt(now: Long): Long = SessionSelection.position(
-        position, sampledAt, now, speed, speed > 0f, 0L,
+        position, sampledAt, now, speed, speed > 0f, duration,
     )
 
     fun waitUntil(cueMs: Long, now: Long): Long? {
-        if (sampledAt <= 0 || !speed.isFinite() || speed <= 0f) return null
+        if (sampledAt <= 0 || !speed.isFinite() || speed <= 0f || (duration > 0 && cueMs > duration)) return null
         return ceil((cueMs - positionAt(now)) / speed.toDouble()).toLong().coerceAtLeast(1L)
     }
 
     // Small corrections can be media-player reporting jitter. Keep the clock anchored to a
     // single continuous timeline until it genuinely jumps, pauses, or changes speed.
     internal fun reconcile(next: LyricClock, now: Long): LyricClock =
-        if (speed > 0f && next.speed == speed && sampledAt in 1..now && next.sampledAt in 1..now &&
+        if (speed > 0f && next.speed == speed && duration == next.duration && sampledAt in 1..now && next.sampledAt in 1..now &&
             abs(positionAt(now) - next.positionAt(now)) <= 80L
         ) this else next
 
+}
+
+internal data class PlayerLyricSample(val position: Long, val updated: Long, val speed: Float, val duration: Long)
+
+internal class PlayerLyricTimeline<T> {
+    private var track: T? = null
+    private var last: PlayerLyricSample? = null
+    private var clock: LyricClock? = null
+    private var blocked: PlayerLyricSample? = null
+
+    private fun PlayerLyricSample.sameAnchorAs(other: PlayerLyricSample?) =
+        other != null && position == other.position && updated == other.updated && speed == other.speed
+
+    fun update(key: T?, sample: PlayerLyricSample?, now: Long): LyricClock? {
+        val previous = last
+        val previousClock = clock
+        val changed = track != key
+        track = key
+        last = sample
+        if (sample == null || key == null) {
+            clock = null
+            return null
+        }
+        if (changed) {
+            // MediaSession may deliver new metadata before its new playback position.
+            // Reuse an already-arrived zero/reset, but never reuse the old song's mid-track timestamp.
+            blocked = sample.takeIf { it.sameAnchorAs(previous) && (previousClock?.positionAt(now) ?: it.position) > 2_500L }
+            clock = null
+        }
+        if (sample.sameAnchorAs(blocked)) return null
+        blocked = null
+        if (!changed && sample == previous && previousClock != null) return previousClock
+        val realTimestamp = sample.updated.takeIf {
+            it in 1..now && !(previous?.speed == 0f && sample.speed > 0f && it <= previous.updated)
+        }
+        val next = LyricClock(sample.position, realTimestamp ?: now, sample.speed, sample.duration)
+        return (if (changed) next else previousClock?.reconcile(next, now) ?: next).also { clock = it }
+    }
 }
 
 internal object LyricsfileParser {
@@ -147,6 +299,8 @@ internal object LyricsfileParser {
 internal object LrcParser {
     private val TagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
 
+    private val Offset = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
+
     private val WordTag = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
 
     private fun time(match: MatchResult): Long {
@@ -185,12 +339,31 @@ internal object LrcParser {
             }
         }
         if (parsed.isEmpty()) return null
-        return SyncedLyrics(parsed.sortedBy { it.timeMs })
+        val offset = Offset.findAll(rawLrc).lastOrNull()?.groupValues?.get(1)?.toLongOrNull()
+            ?.coerceIn(-60_000L, 60_000L) ?: 0L
+        // A positive LRC offset advances both line and word timestamps.
+        fun shift(time: Long): Long = (time - offset).coerceAtLeast(0L)
+        val shifted = if (offset == 0L) parsed else parsed.map { line ->
+            line.copy(timeMs = shift(line.timeMs), endMs = line.endMs?.let(::shift),
+                words = line.words.map { it.copy(startMs = shift(it.startMs), endMs = it.endMs?.let(::shift)) })
+        }
+        return SyncedLyrics(shifted.sortedBy { it.timeMs })
+    }
+}
+
+internal enum class LyricSyncMode(val key: String) {
+    Line("line"), Word("word");
+
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: Line
     }
 }
 
 internal object LyricsPreferences {
     const val KEY_ENABLED = "lyrics_sync_enabled"
+    private const val KEY_MODE = "lyrics_sync_mode"
+    private val modeMutable = MutableStateFlow(LyricSyncMode.Line)
+    val mode: StateFlow<LyricSyncMode> = modeMutable
     private val mutable = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = mutable
     private var prefs: SharedPreferences? = null
@@ -198,6 +371,7 @@ internal object LyricsPreferences {
         if (key == null || key == KEY_ENABLED) {
             mutable.value = shared.getBoolean(KEY_ENABLED, true)
         }
+        if (key == null || key == KEY_MODE) modeMutable.value = LyricSyncMode.fromKey(shared.getString(KEY_MODE, null))
     }
 
     fun bind(context: Context) {
@@ -205,7 +379,14 @@ internal object LyricsPreferences {
         val shared = context.applicationContext.getSharedPreferences("island", Context.MODE_PRIVATE)
         prefs = shared
         mutable.value = shared.getBoolean(KEY_ENABLED, true)
+        modeMutable.value = LyricSyncMode.fromKey(shared.getString(KEY_MODE, null))
         shared.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun setMode(context: Context, value: LyricSyncMode) {
+        context.applicationContext.getSharedPreferences("island", Context.MODE_PRIVATE)
+            .edit().putString(KEY_MODE, value.key).apply()
+        modeMutable.value = value
     }
 
     fun setEnabled(context: Context, value: Boolean) {
@@ -219,18 +400,40 @@ internal object LyricsPreferences {
 
 internal data class LyricTrackRequest(
     val title: String, val artist: String, val duration: Long, val alternateTitle: String, val album: String = "",
-    val appleMusic: Boolean = false, val appleCatalogId: String? = null,
+    val appleMusic: Boolean = false, val appleCatalogId: String? = null, val sourcePackage: String = "",
 )
+
+internal fun IslandState.lyricsRequest(): LyricTrackRequest? =
+    if (local || title.isBlank() || (artist.isBlank() && albumTitle.isBlank())) null
+    else LyricTrackRequest(title, artist, duration, lyricAlternateTitle, albumTitle,
+        sourcePackage == MusicListener.AppleMusicPackage, appleCatalogId, sourcePackage)
+
+internal fun LyricTrackRequest.identity(): String = listOf(
+    sourcePackage, title, artist, (duration.coerceAtLeast(0L) / 1000L).toString(), album, appleCatalogId.orEmpty(),
+).joinToString("") {
+    val normalized = Normalizer.normalize(it.trim(), Normalizer.Form.NFKC).lowercase()
+    "${normalized.length}:$normalized"
+}
 
 internal data class TrackLyricsState(
     val trackKey: String = "",
     val lyrics: SyncedLyrics? = null,
     val localizedTitle: String = "",
     val loadMs: Long? = null,
-)
+    val source: String = "none",
+    val lineLyrics: SyncedLyrics? = null,
+) {
+    fun forMode(mode: LyricSyncMode) = if (mode == LyricSyncMode.Line) lineLyrics ?: lyrics else lyrics
+}
 
 internal object LyricsRepository {
-    private data class LyricLookup(val lyrics: SyncedLyrics?, val localizedTitle: String)
+    private var disk: LyricDiskCache? = null
+
+    fun bind(context: Context) {
+        if (disk == null) disk = LyricDiskCache(java.io.File(context.applicationContext.cacheDir, "lyrics-v1"))
+    }
+
+    private data class LyricLookup(val lyrics: SyncedLyrics?, val localizedTitle: String, val lineLyrics: SyncedLyrics? = null)
     private const val MaxCacheEntries = 48
     private const val TimeoutMs = 3_000
     private const val SameTrackDurationToleranceSec = 6L
@@ -516,58 +719,63 @@ internal object LyricsRepository {
         return s.trim().ifBlank { raw.trim() }
     }
 
-    internal fun buildTrackKey(title: String, artist: String, durationMs: Long): String =
-        "${title.trim().lowercase()}|${artist.trim().lowercase()}|${(durationMs / 1000L).coerceAtLeast(0L)}"
-
     fun clearCurrent() {
         currentMutable.value = TrackLyricsState()
     }
 
-    suspend fun loadForTrack(
-        title: String, artist: String, durationMs: Long, alternateTitle: String = "", album: String = "",
-        appleMusic: Boolean = false, appleCatalogId: String? = null,
-    ) {
-        val cleanTitle = title.trim()
-        val cleanArtist = artist.trim()
-        if (cleanTitle.isBlank() || (cleanArtist.isBlank() && album.isBlank())) {
-            clearCurrent()
-            return
-        }
-        val key = buildTrackKey(cleanTitle, cleanArtist, durationMs)
-        val request = LyricTrackRequest(cleanTitle, cleanArtist, durationMs, alternateTitle, album, appleMusic, appleCatalogId)
-        val cacheKey = "$key|${alternateTitle.trim().lowercase()}|${album.trim().lowercase()}|$appleMusic|$appleCatalogId"
+    suspend fun loadForTrack(request: LyricTrackRequest) {
+        val key = request.identity()
         val started = System.nanoTime()
-        val cached = synchronized(cacheLock) { cache[cacheKey] }
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+        val cached = synchronized(cacheLock) { cache[key] }
         if (cached != null) {
-            currentMutable.value = TrackLyricsState(key, cached.lyrics, cached.localizedTitle, loadMs = 0L)
+            currentMutable.value = TrackLyricsState(key, cached.lyrics, cached.localizedTitle, elapsed(), "memory", cached.lineLyrics)
             return
         }
         if (currentMutable.value.trackKey != key) currentMutable.value = TrackLyricsState(trackKey = key)
-        suspend fun show(fetched: LyricLookup) {
-            currentCoroutineContext().ensureActive()
+        val store = disk
+        val persisted = withContext(Dispatchers.IO) { store?.read(key) }
+        if (persisted != null) {
+            val clean = LyricWordTimingQuality.sanitize(persisted.lyrics)
+            val recheck = LyricWordTimingQuality.widespread(persisted.lyrics) ||
+                (persisted.needsModeRefresh && persisted.lyrics.hasWordTiming())
+            if (!recheck) synchronized(cacheLock) { cache[key] = LyricLookup(clean, persisted.localizedTitle, persisted.lineLyrics) }
+            currentMutable.value = TrackLyricsState(key, clean, persisted.localizedTitle, elapsed(), "disk", persisted.lineLyrics)
+            // Previously cached word files may predate the quality check. Show safe line
+            // timing immediately, then refresh the same record to obtain its corroborating LRC.
+            if (!recheck) return
+        }
+        fun show(fetched: LyricLookup) {
             val previous = currentMutable.value
             if (previous.trackKey != key) return
             val found = fetched.lyrics
-            if (found != null) synchronized(cacheLock) { cache[cacheKey] = fetched }
+            if (found != null) synchronized(cacheLock) { cache[key] = fetched }
             if (found != null || fetched.localizedTitle.isNotBlank()) {
                 currentMutable.value = TrackLyricsState(
                     key, found ?: previous.lyrics, fetched.localizedTitle.ifBlank { previous.localizedTitle },
-                    previous.loadMs ?: found?.let { (System.nanoTime() - started) / 1_000_000L },
+                    previous.loadMs ?: found?.let { elapsed() }, "network",
+                    if (found != null) fetched.lineLyrics else previous.lineLyrics,
                 )
             }
         }
         var fetched = withContext(Dispatchers.IO) { fetchSyncedLyrics(request) }
         show(fetched)
-        // Update the optional display title independently of a successful lyrics fetch.
-        if (fetched.lyrics != null) {
-            val catalog = withContext(Dispatchers.IO) { catalogJapaneseTitle(request) }
-            if (catalog.isNotBlank() && catalog != fetched.localizedTitle) show(fetched.copy(localizedTitle = catalog))
-            return
+        if (fetched.lyrics == null) {
+            // A short network outage must not hide lyrics until the next start.
+            delay(4_000L)
+            fetched = withContext(Dispatchers.IO) { fetchSyncedLyrics(request) }
+            show(fetched)
         }
-        // A short network outage must not hide lyrics until the next process restart.
-        delay(4_000L)
-        fetched = withContext(Dispatchers.IO) { fetchSyncedLyrics(request) }
-        show(fetched)
+        val synced = fetched.lyrics ?: return
+        // Save after immediately publishing the result. Do not put writes on the main thread.
+        withContext(Dispatchers.IO) { store?.write(key, CachedLyrics(synced, fetched.localizedTitle, fetched.lineLyrics)) }
+        if (request.appleMusic) {
+            val catalog = withContext(Dispatchers.IO) { catalogJapaneseTitle(request) }
+            if (catalog.isNotBlank() && catalog != fetched.localizedTitle) {
+                show(fetched.copy(localizedTitle = catalog))
+                withContext(Dispatchers.IO) { store?.write(key, CachedLyrics(synced, catalog, fetched.lineLyrics)) }
+            }
+        }
     }
 
     internal fun selectBestCandidate(
@@ -770,13 +978,14 @@ internal object LyricsRepository {
         val base = "https://lrclib.net/api"
         val hits = linkedMapOf<String, SearchHit>()
         val queries = HashSet<String>()
-        val parsed = HashMap<JSONObject, SyncedLyrics?>()
+        val parsed = HashMap<JSONObject, Pair<SyncedLyrics, SyncedLyrics?>?>()
         fun hasSync() = hits.values.any { it.data.optBoolean("hasWordSync") || it.data.optString("syncedLyrics").contains('[') }
         fun localized(winner: LyricLookup?) = LyricLookup(
             winner?.lyrics,
             if (request.appleMusic) catalogTitle.ifBlank {
                 originalTitleAlias(request.title, artist) ?: winner?.localizedTitle.orEmpty()
             } else "",
+            winner?.lineLyrics,
         )
         fun best(confidentOnly: Boolean = false): LyricLookup? {
             val nativeScript = expectsJapanese(request.title, artist) || hasJapaneseTitle(catalogTitle)
@@ -787,18 +996,28 @@ internal object LyricsRepository {
             }.sortedByDescending { it.points + if (it.data.optBoolean("hasWordSync")) 8 else 0 }
                 .take(24).mapNotNull { hit ->
                     val data = hit.data
-                    val lyrics = if (parsed.containsKey(data)) parsed[data] else {
+                    val timing = if (parsed.containsKey(data)) parsed[data] else {
                         val lrc = data.optString("syncedLyrics", "")
                         val yaml = data.optString("lyricsfile", "")
-                        (if (data.optBoolean("hasWordSync") || lrc.isBlank() || lrc == "null") {
-                            LyricsfileParser.parse(yaml) ?: LrcParser.parse(lrc)
-                        } else LrcParser.parse(lrc) ?: LyricsfileParser.parse(yaml)).also { parsed[data] = it }
-                    }
-                    if (lyrics == null || lyrics.lines.none { it.text.isNotBlank() } ||
+                        val lineLyrics = LrcParser.parse(lrc)
+                        val decoded = if (data.optBoolean("hasWordSync") || lineLyrics == null) {
+                            LyricsfileParser.parse(yaml) ?: lineLyrics
+                        } else lineLyrics
+                        decoded?.let {
+                            val sanitized = LyricWordTimingQuality.sanitize(it, lineLyrics)
+                            val alternate = lineLyrics?.takeIf { lines ->
+                                lines != sanitized && (!nativeScript || lines.containsJapaneseScript()) &&
+                                    LyricWordTimingQuality.comparable(sanitized, lines)
+                            }
+                            sanitized to alternate
+                        }.also { parsed[data] = it }
+                    } ?: return@mapNotNull null
+                    val (lyrics, alternate) = timing
+                    if (lyrics.lines.none { it.text.isNotBlank() } ||
                         (nativeScript && !lyrics.containsJapaneseScript())) return@mapNotNull null
                     val quality = (if (lyrics.hasWordTiming()) 8 else 0) + (if (lyrics.containsKana()) 16 else 0)
                     val native = titleForms(data.optString("trackName")).lastOrNull(::hasJapaneseTitle).orEmpty()
-                    (hit.points + quality) to LyricLookup(lyrics, native)
+                    (hit.points + quality) to LyricLookup(lyrics, native, alternate)
                 }.maxByOrNull { it.first }?.second
         }
         fun collect(obj: JSONObject) {

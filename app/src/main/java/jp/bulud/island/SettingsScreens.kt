@@ -345,7 +345,7 @@ private fun ShowcaseIslandContents(style: ShowcaseStyle) {
 }
 
 @Composable
-internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, horizontal: Float, expandedHeight: Float, roundness: Float) {
+internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, horizontal: Float, expandedHeight: Float, roundness: IslandRoundness) {
     val scheme = MaterialTheme.colorScheme
     val previewDescription = stringResource(R.string.geometry_preview)
     Canvas(Modifier.fillMaxWidth().height(115.dp).clip(RoundedCornerShape(26.dp))
@@ -359,11 +359,11 @@ internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, ho
         val compactH = h.coerceAtMost(size.height / 2)
         drawRoundRect(
             scheme.primary.copy(alpha = 0.17f), Offset(x, y), Size(w, detailH),
-            CornerRadius(islandPanelRadius(w, detailH, 20.dp.toPx(), roundness)),
+            CornerRadius(islandPanelRadius(w, detailH, 20.dp.toPx(), roundness.expanded)),
         )
         drawRoundRect(
             scheme.primary, Offset(x, y), Size(w, compactH),
-            CornerRadius(islandPanelRadius(w, compactH, compactH / 2f, roundness)),
+            CornerRadius(islandPanelRadius(w, compactH, compactH / 2f, roundness.compact)),
         )
         drawCircle(scheme.onPrimary, radius = 3.dp.toPx(), center = Offset(size.width / 2, 19.dp.toPx()))
     }
