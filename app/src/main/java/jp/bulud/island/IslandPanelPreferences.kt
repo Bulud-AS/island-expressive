@@ -1,0 +1,80 @@
+package jp.bulud.island
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.min
+
+internal const val DefaultIslandRoundness = 100f
+internal val IslandRoundnessRange = 0f..150f
+internal enum class MusicAccessory { Output, Queue }
+
+internal fun clampIslandRoundness(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(IslandRoundnessRange) else DefaultIslandRoundness
+
+internal fun islandPanelRadius(width: Float, height: Float, baseRadius: Float, roundness: Float): Float =
+    (baseRadius * clampIslandRoundness(roundness) / 100f).coerceIn(0f, min(width, height).coerceAtLeast(0f) / 2f)
+
+internal fun visibleMusicAccessories(
+    configured: Set<MusicAccessory>, queueAvailable: Boolean,
+): List<MusicAccessory> = MusicAccessory.entries.filter {
+    it in configured && when (it) {
+        MusicAccessory.Output -> true
+        MusicAccessory.Queue -> queueAvailable
+    }
+}
+
+internal fun musicAccessoryHeight(contentWidthDp: Float, panels: List<MusicAccessory>, outputCount: Int): Float {
+    if (panels.isEmpty()) return 64f
+    val output = if (MusicAccessory.Output in panels) when (outputCount) {
+        0, 1 -> 132f
+        2 -> 188f
+        else -> 244f
+    } else 0f
+    val queue = if (MusicAccessory.Queue in panels) 224f else 0f
+    val main = if (output > 0f && queue > 0f && canSplitMusicAccessoryPanel(contentWidthDp, 2)) {
+        maxOf(output, queue)
+    } else output + queue
+    return main
+}
+
+internal object IslandPanelPreferences {
+    const val Radius = "island_roundness"
+    const val Panels = "music_accessory_panels"
+    private val defaults = MusicAccessory.entries.toSet()
+    private val roundnessState = MutableStateFlow(DefaultIslandRoundness)
+    private val musicPanelsState = MutableStateFlow(defaults)
+    val roundness: StateFlow<Float> = roundnessState
+    val musicPanels: StateFlow<Set<MusicAccessory>> = musicPanelsState
+    private var bound: SharedPreferences? = null
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == null || key == Radius || key == Panels) read(prefs)
+    }
+
+    fun bind(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences("island", Context.MODE_PRIVATE)
+        if (prefs === bound) return
+        bound?.unregisterOnSharedPreferenceChangeListener(listener)
+        bound = prefs
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        read(prefs)
+    }
+
+    private fun read(prefs: SharedPreferences) {
+        roundnessState.value = clampIslandRoundness(prefs.getFloat(Radius, DefaultIslandRoundness))
+        val stored = prefs.getStringSet(Panels, null)
+        musicPanelsState.value = if (stored == null) defaults else MusicAccessory.entries.filter { it.name in stored }.toSet()
+    }
+
+    fun setRoundness(prefs: SharedPreferences, value: Float) {
+        prefs.edit().putFloat(Radius, clampIslandRoundness(value)).apply()
+        read(prefs)
+    }
+
+    fun setPanel(prefs: SharedPreferences, panel: MusicAccessory, enabled: Boolean) {
+        val next = if (enabled) musicPanels.value + panel else musicPanels.value - panel
+        prefs.edit().putStringSet(Panels, next.map { it.name }.toSet()).apply()
+        read(prefs)
+    }
+}

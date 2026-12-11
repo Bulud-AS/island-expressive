@@ -40,6 +40,22 @@ internal fun notificationRebindBackoffMs(attempt: Int): Long = when {
     else -> 60_000L
 }
 
+internal data class MediaQueueTrack(val id: Long, val title: String, val subtitle: String = "")
+
+internal data class MediaQueueSnapshot(
+    val token: MediaSession.Token,
+    val tracks: List<MediaQueueTrack>,
+    val activeId: Long,
+    val selectable: Boolean,
+)
+
+internal fun usableMediaQueue(tracks: List<MediaQueueTrack>): List<MediaQueueTrack> =
+    tracks.filter { it.id != -1L && it.title.isNotBlank() }.distinctBy { it.id }
+        .takeIf { it.size > 1 }.orEmpty()
+
+internal fun canSplitMusicAccessoryPanel(contentWidthDp: Float, queueSize: Int): Boolean =
+    contentWidthDp >= 208f && queueSize > 1
+
 /** Reads media sessions and supported navigation, clock, call and Wallet notifications. */
 class MusicListener : NotificationListenerService() {
     companion object {
@@ -50,6 +66,28 @@ class MusicListener : NotificationListenerService() {
         internal val isConnected: Boolean get() = instance != null
         private val statusMutable = MutableStateFlow(NotificationListenerStatus())
         internal val status: StateFlow<NotificationListenerStatus> = statusMutable
+        private val playQueueMutable = MutableStateFlow<MediaQueueSnapshot?>(null)
+        internal val playQueue: StateFlow<MediaQueueSnapshot?> = playQueueMutable
+
+        internal fun refreshPlayQueue() {
+            val listener = instance ?: return
+            listener.handler.post {
+                if (listener.connected) {
+                    listener.entries.values.firstOrNull { it.id == listener.selectedId }?.reloadQueue()
+                    listener.refresh()
+                }
+            }
+        }
+
+        internal fun selectQueueTrack(queue: MediaQueueSnapshot, id: Long) {
+            val controller = current ?: return
+            val latest = playQueueMutable.value ?: return
+            if (IslandBus.state.value.local || controller.sessionToken != queue.token || latest.token != queue.token ||
+                !latest.selectable || id == latest.activeId || latest.tracks.none { it.id == id }
+            ) return
+            runCatching { controller.transportControls.skipToQueueItem(id) }
+                .onFailure { Log.w("IslandMusicListener", "Could not select a queue track", it) }
+        }
         private val rebindLock = Any()
         private val rebindHandler = Handler(Looper.getMainLooper())
         private var rebindAttempt = 0
@@ -224,6 +262,18 @@ class MusicListener : NotificationListenerService() {
         var metadata = controller.metadata
         var playback = controller.playbackState
         var startedAt = 0L
+        var queueTracks: List<MediaQueueTrack> = emptyList()
+            private set
+        fun reloadQueue() = setQueue(runCatching { controller.queue }.getOrNull())
+
+        private fun setQueue(queue: List<MediaSession.QueueItem>?) {
+            queueTracks = usableMediaQueue(queue.orEmpty().mapNotNull { item ->
+                val description = item.description
+                val title = description.title?.toString()?.trim().orEmpty()
+                if (title.isBlank()) null
+                else MediaQueueTrack(item.queueId, title, description.subtitle?.toString()?.trim().orEmpty())
+            })
+        }
         private var cachedMetadata: MediaMetadata? = null
         private var cachedArtMaxPx = -1
         private var cachedRawArt: Bitmap? = null
@@ -231,6 +281,12 @@ class MusicListener : NotificationListenerService() {
         val callback = object : MediaController.Callback() {
             override fun onMetadataChanged(value: MediaMetadata?) { metadata = value; refresh() }
             override fun onPlaybackStateChanged(value: PlaybackState?) { observe(value); refresh() }
+            override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
+                if (entries[controller.sessionToken] === this@Entry) {
+                    setQueue(queue)
+                    if (selectedId == id) refresh()
+                }
+            }
             override fun onSessionDestroyed() {
                 val token = controller.sessionToken
                 if (entries[token] === this@Entry) {
@@ -430,6 +486,13 @@ class MusicListener : NotificationListenerService() {
         if (sessionChanged) { selectedId = id; revision++; spectrumTrack = null }
         val entry = entries.values.firstOrNull { it.id == id }
         current = entry?.controller
+        if (sessionChanged) entry?.reloadQueue()
+        playQueueMutable.value = entry?.takeIf { it.queueTracks.isNotEmpty() }?.let {
+            MediaQueueSnapshot(
+                it.controller.sessionToken, it.queueTracks, it.playback?.activeQueueItemId ?: -1L,
+                ((it.playback?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) != 0L,
+            )
+        }
         diagnostic = "sessions=${entries.size} selected=${entry?.controller?.packageName ?: "none"} playbackState=${entry?.playback?.state ?: 0} mediaActions=${entry?.playback?.actions ?: 0L} notificationTokens=${notificationTokens.size} mediaRevision=$revision"
         if (IslandBus.state.value.local) return
         val metadata = entry?.metadata
@@ -456,7 +519,19 @@ class MusicListener : NotificationListenerService() {
         IslandBus.update { old -> old.copy(
             title = if (entry == null) "" else title.ifBlank { IslandLanguage.text(this, R.string.loading_playback_info) },
             localizedTrackTitle = localizedTitle,
+            lyricAlternateTitle = text(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE).ifBlank { localizedTitle },
+            appleCatalogId = if (fromAppleMusic) LyricsRepository.appleCatalogSongId(
+                text(metadata, MediaMetadata.METADATA_KEY_MEDIA_ID), text(metadata, MediaMetadata.METADATA_KEY_MEDIA_URI),
+            ) else null,
+            lyricClock = playback?.takeIf { it.position >= 0 }?.let {
+                val now = SystemClock.elapsedRealtime()
+                val rate = it.playbackSpeed.takeIf { speed -> speed.isFinite() && speed > 0f }
+                val sample = LyricClock(it.position, it.lastPositionUpdateTime.takeIf { time -> time in 1..now } ?: now,
+                    if (playing) rate ?: 1f else 0f)
+                if (trackChanged) sample else old.lyricClock?.reconcile(sample, now) ?: sample
+            },
             artist = artist, composer = composer,
+            albumTitle = text(metadata, MediaMetadata.METADATA_KEY_ALBUM),
             artwork = scaledArt,
             playing = playing,
             position = position(entry?.controller, duration),
@@ -482,6 +557,7 @@ class MusicListener : NotificationListenerService() {
         entries.values.forEach { runCatching { it.controller.unregisterCallback(it.callback) } }
         entries.clear(); notificationTokens.clear(); destroyed.clear(); selectedId = null; current = null; spectrumTrack = null
         clearExpectedSeek()
+        playQueueMutable.value = null
         clearNavigationIfLive()
         clockNotifications.clear()
         publishClock()
@@ -489,6 +565,7 @@ class MusicListener : NotificationListenerService() {
         diagnostic = "sessions=0 selected=none disconnected=true"
         if (!IslandBus.state.value.local) IslandBus.update {
             it.copy(playing = false, sourcePackage = "", title = IslandLanguage.text(this, R.string.music_disconnected), artwork = null,
+                lyricAlternateTitle = "", appleCatalogId = null, lyricClock = null, albumTitle = "",
                 canSeek = false, canSkipPrevious = false, canSkipNext = false)
         }
     }

@@ -27,6 +27,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Placeable
@@ -68,6 +71,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextOverflow
@@ -1024,14 +1029,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         }
         val musicHeight = base + expandedReadoutInset(MusicReadoutInsetDp, stacked) - MusicReadoutInsetDp
         if (!showOutputSwitcher || feature != primary()) return musicHeight
-        val extra = when (activeOutputDevices().size) {
-            0, 1 -> 132f
-            2 -> 188f
-            else -> 244f
-        }
-        @Suppress("DEPRECATION")
-        val maxScreenDp = (if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height() else wm.defaultDisplay.height) / density - 96f
-        return min(musicHeight + extra, max(musicHeight + 120f, maxScreenDp))
+        val queue = visibleMediaQueue(MusicListener.playQueue.value)
+        val panels = visibleMusicAccessories(IslandPanelPreferences.musicPanels.value, queue != null)
+        val extra = musicAccessoryHeight(expandedWidthDp() - 32f, panels, activeOutputDevices().size)
+        return musicHeight + min(extra, musicAccessoryViewport(musicHeight))
     }
     private fun targetWidth(): Int = px(if (expanded) expandedWidthDp() else compactFrame().width)
     private fun targetHeight(): Int = px(if (expanded) expandedHeightDp() else compactHeightDp())
@@ -1528,7 +1529,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val rowCenter = slot?.let { (min(it.bounds.left.toFloat(), panelLeft) + max(it.bounds.right.toFloat(), panelRight)) / 2f } ?: panelCenter
         val placement = if (expanded) CompactContentPlacement.Separated else compactFrame().contentPlacement
         val stacked = if (expanded) stackedCompanion() else null
-        return "hardware=${view.isHardwareAccelerated} preferredHz=${params.preferredRefreshRate} drawHz=$measuredDrawHz visible=$shown expanded=$expanded noMoveAnimation=$noMoveAnimation widthDp=${drawnWidth / density} heightDp=${drawnHeight / density} opens=$openCount openReason=$lastOpenReason dismissed=$lastDismissReason centerErrorPx=$maxCenterErrorPx geometrySamples=$geometrySamples inputWidthDp=${inputParams.width / density} inputHeightDp=${inputParams.height / density} primary=${primary()?.name ?: "none"} placement=${placement.name} panelCenterPx=$panelCenter rowCenterPx=$rowCenter cutoutCenterPx=${cutout?.exactCenterX()} companions=$companion stackedCompanion=${stacked?.name ?: "none"} detailsOffsetDp=${if (stacked != null) stackedOffsetPx() / density else 0f}"
+        val queueSize = visibleMediaQueue(MusicListener.playQueue.value)?.tracks?.size ?: 0
+        val panels = visibleMusicAccessories(IslandPanelPreferences.musicPanels.value, queueSize > 1)
+        val accessoryLayout = if (showOutputSwitcher) panels.joinToString("+") { it.name.lowercase() }.ifEmpty { "unavailable" } else "closed"
+        return "musicAccessories=$accessoryLayout mediaQueueItems=$queueSize roundness=${IslandPanelPreferences.roundness.value} hardware=${view.isHardwareAccelerated} preferredHz=${params.preferredRefreshRate} drawHz=$measuredDrawHz visible=$shown expanded=$expanded noMoveAnimation=$noMoveAnimation widthDp=${drawnWidth / density} heightDp=${drawnHeight / density} opens=$openCount openReason=$lastOpenReason dismissed=$lastDismissReason centerErrorPx=$maxCenterErrorPx geometrySamples=$geometrySamples inputWidthDp=${inputParams.width / density} inputHeightDp=${inputParams.height / density} primary=${primary()?.name ?: "none"} placement=${placement.name} panelCenterPx=$panelCenter rowCenterPx=$rowCenter cutoutCenterPx=${cutout?.exactCenterX()} companions=$companion stackedCompanion=${stacked?.name ?: "none"} detailsOffsetDp=${if (stacked != null) stackedOffsetPx() / density else 0f}"
     }
     fun remove() {
         cancelInputGesture(); motionScope.cancel()
@@ -1611,11 +1615,22 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val controller = if (state.local) null else MusicListener.current
         return if (state.local) context.packageName else controller?.packageName ?: state.sourcePackage
     }
+    private fun visibleMediaQueue(queue: MediaQueueSnapshot?): MediaQueueSnapshot? =
+        queue?.takeIf { state.preview?.music == null && !state.local && it.token == MusicListener.current?.sessionToken }
+
+    private fun musicAccessoryViewport(basePanelDp: Float): Float {
+        @Suppress("DEPRECATION")
+        val screenDp = (if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height() else wm.defaultDisplay.height) / density
+        return (screenDp - basePanelDp - 96f).coerceAtLeast(120f)
+    }
+
     private fun toggleOutputSwitcher() {
+        if (IslandPanelPreferences.musicPanels.value.isEmpty()) return
         val next = !showOutputSwitcher
         showOutputSwitcher = next
         if (next && state.preview?.music == null) {
-            refreshOutputDevices(resizeAfter = true)
+            if (MusicAccessory.Queue in IslandPanelPreferences.musicPanels.value) MusicListener.refreshPlayQueue()
+            if (MusicAccessory.Output in IslandPanelPreferences.musicPanels.value) refreshOutputDevices(resizeAfter = true)
         }
         animateSize(targetWidth(), targetHeight(), drawnWidth, drawnHeight, opening = next)
     }
@@ -2065,6 +2080,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val animSpectrumStart = animateColorAsState(albumPalette?.spectrumStart ?: baseColors.primary, colorSpec, label = "spectrumStart")
         val animSpectrumEnd = animateColorAsState(albumPalette?.spectrumEnd ?: baseColors.tertiary, colorSpec, label = "spectrumEnd")
         val albumFrame by AlbumFramePreferences.options.collectAsState()
+        val roundness by IslandPanelPreferences.roundness.collectAsState()
         val fontOptions by FontStylePreferences.options.collectAsState()
         LaunchedEffect(fontOptions) {
             if (shown && !expanded) {
@@ -2176,7 +2192,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 fun cornerRadius(size: Size): Float {
                     val compact = min(size.width, size.height) * 0.5f
                     val detail = min(compact, min(size.width, baseExpandedPx) * 0.12f)
-                    return lerpFloat(compact, detail, expansion())
+                    return islandPanelRadius(size.width, size.height, lerpFloat(compact, detail, expansion()), roundness)
                 }
                 CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
                     val panelMotion = if (panel == IslandFeature.Call) callMotion else neighborExit
@@ -2220,7 +2236,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             Color.Black,
                             topLeft = Offset((size.width - width) / 2f, 0f),
                             size = Size(width, size.height),
-                            cornerRadius = CornerRadius(min(width, size.height) / 2f),
+                            cornerRadius = CornerRadius(islandPanelRadius(width, size.height, min(width, size.height) / 2f, roundness)),
                             alpha = (chargingVisibility / 0.4f).coerceIn(0f, 1f),
                         )
                     } else if (panel == IslandFeature.Charging || m == 0f) {
@@ -2822,7 +2838,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val placement = (frame ?: compactFrame()).contentPlacement
         val screenLeft = frame?.let { px(it.left) }
         val detailsLabel = stringResource(R.string.open_details)
-        val trackDescription = stringResource(R.string.track_details_description, state.trackTitleForDisplay)
+        val trackDescription = stringResource(R.string.track_details_description, musicDisplayTitle())
         fun openDetails(): Boolean {
             if (feature != null) openFeature(feature, "accessibility") else expand(true)
             return true
@@ -3373,6 +3389,41 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         )
     }
 
+    @Composable
+    private fun musicDisplayTitle(): String {
+        val initial = state.trackTitleForDisplay
+        if (state.sourcePackage != MusicListener.AppleMusicPackage || state.local || state.preview?.music != null ||
+            LyricsRepository.hasJapaneseTitle(initial)
+        ) return initial
+        val trackLyrics by LyricsRepository.current.collectAsState()
+        val currentKey = LyricsRepository.buildTrackKey(state.title, state.artist, state.duration)
+        return trackLyrics.localizedTitle.takeIf { trackLyrics.trackKey == currentKey && it.isNotBlank() } ?: initial
+    }
+
+    @Composable
+    private fun syncedLyricLine(lyrics: SyncedLyrics?, clock: LyricClock?): LyricFrame? {
+        var line by remember(lyrics, clock) {
+            mutableStateOf(lyrics?.frameAt(clock?.positionAt(android.os.SystemClock.elapsedRealtime()) ?: -1L))
+        }
+        LaunchedEffect(lyrics, clock) {
+            if (lyrics == null || clock == null) return@LaunchedEffect
+            while (true) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val position = clock.positionAt(now)
+                line = lyrics.frameAt(position)
+                val next = lyrics.nextCueAfter(position) ?: break
+                val waitMs = clock.waitUntil(next, now) ?: break
+                // Wake just before the timestamp and apply the change on the first eligible
+                // display frame. Do not use a fixed polling interval or show a line early.
+                if (waitMs > 18L) delay(waitMs - 18L)
+                do {
+                    withFrameNanos { }
+                } while (clock.positionAt(android.os.SystemClock.elapsedRealtime()) < next)
+            }
+        }
+        return line
+    }
+
     @Composable private fun Expanded(
         roomy: Boolean,
         colors: ColorScheme,
@@ -3411,16 +3462,16 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 Row(Modifier.weight(1f).clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val displayTitle = state.trackTitleForDisplay.ifBlank { stringResource(R.string.no_track_playing) }
+                    val displayTitle = musicDisplayTitle().ifBlank { stringResource(R.string.no_track_playing) }
                     val trackLyrics by LyricsRepository.current.collectAsState()
                     val activeLyric = if (reserveLyricsSpace &&
                         trackLyrics.trackKey == LyricsRepository.buildTrackKey(state.title, state.artist, state.duration)
                     ) {
-                        trackLyrics.lyrics?.lineAt(playbackPosition)
+                        syncedLyricLine(trackLyrics.lyrics, state.lyricClock)
                     } else null
                     val displaySubtitle = when {
                         state.preview?.music != null -> state.artist
-                        activeLyric != null -> activeLyric
+                        activeLyric != null -> activeLyric.text
                         else -> state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
                     }
                     val fontOptions by FontStylePreferences.options.collectAsState()
@@ -3445,7 +3496,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                         Box(subtitleSlot.offset(y = -lyricLift)) {
                             if (activeLyric != null) {
                                 Text(
-                                    displaySubtitle,
+                                    buildAnnotatedString {
+                                        append(displaySubtitle)
+                                        activeLyric.activeWord?.let { word ->
+                                            addStyle(SpanStyle(color = colors.primary), word.startChar, word.endChar)
+                                        }
+                                    },
                                     style = lyricsStyle,
                                     color = colors.onSurface,
                                     maxLines = lyricLineLimit,
@@ -3463,21 +3519,22 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     }
                 }
                 }
-                Spectrum(Modifier.width(50.dp).height(42.dp).then(anchors?.trailingModifier ?: Modifier), spectrumStart, spectrumEnd)
-                val smoothCurve = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
-                val btShapeRadius by animateDpAsState(if (showOutputSwitcher) 12.dp else 18.dp, if (reduced) snap() else tween(220, easing = smoothCurve), label = "btShape")
-                val btBg by animateColorAsState(if (showOutputSwitcher) colors.primary else colors.secondaryContainer, if (reduced) snap() else tween(240), label = "btBg")
-                val btFg by animateColorAsState(if (showOutputSwitcher) colors.onPrimary else colors.onSecondaryContainer, if (reduced) snap() else tween(240), label = "btFg")
-                FilledTonalIconButton(
-                    onClick = ::toggleOutputSwitcher,
-                    modifier = Modifier.size(36.dp),
-                    shape = RoundedCornerShape(btShapeRadius),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = btBg,
-                        contentColor = btFg,
-                    ),
+                val outputLabel = stringResource(R.string.music_accessory_settings)
+                val configuredPanels by IslandPanelPreferences.musicPanels.collectAsState()
+                val spectrumBackground by animateColorAsState(
+                    if (showOutputSwitcher) colors.primaryContainer.copy(alpha = 0.62f) else Color.Transparent,
+                    if (reduced) snap() else tween(200), label = "spectrumOutputBackground",
+                )
+                Box(
+                    Modifier.size(width = 52.dp, height = 48.dp)
+                        .then(anchors?.trailingModifier ?: Modifier)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(spectrumBackground)
+                        .then(if (configuredPanels.isEmpty()) Modifier
+                            else Modifier.clickable(role = Role.Button, onClickLabel = outputLabel, onClick = ::toggleOutputSwitcher)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Symbols.Bluetooth, stringResource(R.string.change_audio_output), Modifier.size(20.dp))
+                    Spectrum(Modifier.size(width = 48.dp, height = 40.dp), spectrumStart, spectrumEnd)
                 }
             }
             Spacer(Modifier.height(if (reserveLyricsSpace) lyricSeekGap else 6.dp))
@@ -3511,16 +3568,101 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 exit = if (reduced) fadeOut(snap()) else fadeOut(tween(160, easing = playSmoothCurve)) +
                     shrinkVertically(tween(220, easing = playSmoothCurve), shrinkTowards = Alignment.Top),
             ) {
-                OutputSwitcherPanel(colors, reduced)
+                MusicAccessoriesPanel(colors, reduced)
             }
         }
         }
     }
-    @Composable private fun OutputSwitcherPanel(colors: ColorScheme, reduced: Boolean) {
-        Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+    @Composable
+    private fun MusicAccessoriesPanel(colors: ColorScheme, reduced: Boolean) {
+        val configured by IslandPanelPreferences.musicPanels.collectAsState()
+        val published by MusicListener.playQueue.collectAsState()
+        val queue = visibleMediaQueue(published)
+        val panels = visibleMusicAccessories(configured, queue != null)
+        val base = prefs.getFloat("expanded_height", DefaultIslandExpandedHeightDp)
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = musicAccessoryViewport(base).dp)
+                .verticalScroll(rememberScrollState()).padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val showOutput = MusicAccessory.Output in panels
+            val showQueue = MusicAccessory.Queue in panels
+            val split = showOutput && showQueue && canSplitMusicAccessoryPanel(
+                expandedWidthDp() - 32f, queue?.tracks?.size ?: 0,
+            )
+            LaunchedEffect(configured, panels, split) {
+                if (expanded && showOutputSwitcher) {
+                    if (configured.isEmpty()) showOutputSwitcher = false
+                    animateSize(targetWidth(), targetHeight(), drawnWidth, drawnHeight, opening = showOutputSwitcher)
+                }
+            }
+            if (split && queue != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutputSwitcherPanel(colors, reduced, Modifier.weight(1f), dense = true)
+                    PlaybackQueuePanel(queue, colors, Modifier.weight(1f))
+                }
+            } else {
+                if (showOutput) OutputSwitcherPanel(colors, reduced, Modifier.fillMaxWidth(), dense = false)
+                if (showQueue && queue != null) PlaybackQueuePanel(queue, colors, Modifier.fillMaxWidth())
+            }
+            if (panels.isEmpty() && configured.isNotEmpty()) {
+                Text(stringResource(R.string.music_accessories_unavailable),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+
+    @Composable
+    private fun PlaybackQueuePanel(queue: MediaQueueSnapshot, colors: ColorScheme, modifier: Modifier) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Symbols.LibraryMusic, null, Modifier.size(16.dp), tint = colors.primary)
+                Text(stringResource(R.string.playback_queue), style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val first = queue.tracks.indexOfFirst { it.id == queue.activeId }.coerceAtLeast(0)
+            val scroll = remember(queue.token) { androidx.compose.foundation.lazy.LazyListState(first) }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 172.dp), state = scroll,
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(queue.tracks, key = { it.id }) { track ->
+                    val active = track.id == queue.activeId
+                    val fill = if (active) colors.primaryContainer else colors.surfaceContainerHigh
+                    val ink = if (active) colors.onPrimaryContainer else colors.onSurface
+                    val selectable = queue.selectable && !active
+                    val click = if (selectable) Modifier.clickable(role = Role.Button) {
+                        MusicListener.selectQueueTrack(queue, track.id)
+                    } else Modifier
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                            .background(fill).then(click).padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (active) {
+                            Icon(Symbols.GraphicEq, stringResource(R.string.playing), Modifier.size(14.dp), tint = ink)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = ink, style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (track.subtitle.isNotBlank()) {
+                                Text(track.subtitle, color = ink.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun OutputSwitcherPanel(colors: ColorScheme, reduced: Boolean, modifier: Modifier, dense: Boolean) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Symbols.Bluetooth, null, Modifier.size(16.dp), tint = colors.primary)
-                Text(stringResource(R.string.volume_output), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface)
+                Text(stringResource(R.string.volume_output), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val routes = activeOutputDevices()
             if (routes.isEmpty()) {
@@ -3579,9 +3721,13 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             contentColor = content,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .padding(horizontal = if (dense) 8.dp else 14.dp, vertical = if (dense) 6.dp else 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 12.dp)) {
                                 Box(
-                                    Modifier.size(34.dp).clip(RoundedCornerShape(if (device.selected) 10.dp else 17.dp))
+                                    Modifier.size(if (dense) 26.dp else 34.dp)
+                                        .clip(RoundedCornerShape(if (device.selected) 10.dp else 17.dp))
                                         .background(if (device.selected) colors.primary.copy(alpha = 0.18f) else colors.surfaceContainerHighest),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -3602,7 +3748,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Icon(
+                                if (!dense) Icon(
                                     if (device.selected) Symbols.CheckCircle else Symbols.ChevronRight,
                                     if (device.selected) stringResource(R.string.selected) else stringResource(R.string.switch_output),
                                     Modifier.size(if (device.selected) 20.dp else 18.dp),

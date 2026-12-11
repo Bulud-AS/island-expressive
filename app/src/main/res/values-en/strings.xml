@@ -302,7 +302,8 @@
     <string name="change_audio_output">Change audio output</string>
     <string name="loading_audio_devices">Finding audio devices…</string>
     <string name="open_system_audio_output">Open system audio output</string>
-    <string name="audio_output_connected">Connected. Tap to switch.</string>
+    <string name="audio_output_connected">Connected</string>
+    <string name="playback_queue">Play queue</string>
     <string name="audio_output_paired">Paired. Tap to connect.</string>
     <string name="selected">Selected</string>
     <string name="switch_output">Switch</string>
@@ -615,4 +616,12 @@
     <string name="nav_unit_stop_one">stop</string>
     <string name="nav_unit_stop_many">stops</string>
     <string name="show_lyrics">Show synced lyrics (LRCLIB)</string>
+    <string name="island_roundness">Island roundness</string>
+    <string name="music_accessory_settings">On spectrum tap</string>
+    <string name="music_accessory_settings_description">Choose what appears below the music Island.</string>
+    <string name="music_accessories_unavailable">No selected items are available for this track.</string>
+    <string name="release_update_notifications">Update notifications</string>
+    <string name="release_update_notifications_description">Notify me when a new stable version is available. Requires Android notification permission.</string>
+    <string name="release_update_available">New Island Expressive version</string>
+    <string name="release_update_open">%1$s is available. Tap to open the release page.</string>
 </resources>

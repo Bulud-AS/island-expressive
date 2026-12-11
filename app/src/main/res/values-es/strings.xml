@@ -302,7 +302,8 @@
     <string name="change_audio_output">Cambiar salida de audio</string>
     <string name="loading_audio_devices">Buscando dispositivos de audio…</string>
     <string name="open_system_audio_output">Abrir la salida de audio del sistema</string>
-    <string name="audio_output_connected">Conectado. Toca para cambiar.</string>
+    <string name="audio_output_connected">Conectado</string>
+    <string name="playback_queue">Cola de reproducción</string>
     <string name="audio_output_paired">Emparejado. Toca para conectar.</string>
     <string name="selected">Seleccionado</string>
     <string name="switch_output">Cambiar</string>
@@ -615,4 +616,12 @@
     <string name="nav_unit_stop_one">parada</string>
     <string name="nav_unit_stop_many">paradas</string>
     <string name="show_lyrics">Mostrar letra sincronizada (LRCLIB)</string>
+    <string name="island_roundness">Redondez de Island</string>
+    <string name="music_accessory_settings">Al tocar el espectro</string>
+    <string name="music_accessory_settings_description">Elige qué mostrar debajo de Island de música.</string>
+    <string name="music_accessories_unavailable">No hay elementos seleccionados para esta pista.</string>
+    <string name="release_update_notifications">Avisos de actualización</string>
+    <string name="release_update_notifications_description">Recibe avisos de versiones estables. Requiere permiso de notificaciones de Android.</string>
+    <string name="release_update_available">Nueva versión de Island Expressive</string>
+    <string name="release_update_open">%1$s ya está disponible. Toca para abrir la página de la versión.</string>
 </resources>

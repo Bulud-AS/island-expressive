@@ -281,6 +281,7 @@ class IslandService : Service() {
         NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
         LyricsPreferences.bind(this)
+        IslandPanelPreferences.bind(this)
         MusicListener.ensureConnected(this)
         val audio = getSystemService(AudioManager::class.java)
         bluetoothConnections.audioAdded(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS), reportConnections = false)
@@ -319,19 +320,30 @@ class IslandService : Service() {
             }
         }
         scope.launch {
+            var lyricLoad: Job? = null
             combine(
                 IslandBus.state.map { state ->
-                    if (state.local || state.title.isBlank() || state.artist.isBlank()) null
-                    else Triple(state.title, state.artist, state.duration)
+                    if (state.local || state.title.isBlank() || (state.artist.isBlank() && state.albumTitle.isBlank())) null
+                    else LyricTrackRequest(
+                        state.title, state.artist, state.duration, state.lyricAlternateTitle, state.albumTitle,
+                        state.sourcePackage == MusicListener.AppleMusicPackage, state.appleCatalogId,
+                    )
                 }.distinctUntilChanged(),
                 LyricsPreferences.enabled,
             ) { track, enabled ->
                 if (enabled) track else null
-            }.distinctUntilChanged().collectLatest { track ->
+            }.distinctUntilChanged().collect { track ->
+                // Do not wait for a blocking HTTP read for the previous song to unwind.
+                lyricLoad?.cancel()
                 if (track == null) {
                     LyricsRepository.clearCurrent()
                 } else {
-                    LyricsRepository.loadForTrack(track.first, track.second, track.third)
+                    lyricLoad = launch {
+                        LyricsRepository.loadForTrack(
+                            track.title, track.artist, track.duration, track.alternateTitle, track.album,
+                            track.appleMusic, track.appleCatalogId,
+                        )
+                    }
                 }
             }
         }
@@ -743,9 +755,13 @@ class IslandService : Service() {
         prepare(p, title, artist, composer)
     }
 
-    private fun prepare(p: MediaPlayer, title: String, artist: String, composer: String = artist) {
+    private fun prepare(
+        p: MediaPlayer, title: String, artist: String, composer: String = artist,
+    ) {
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        IslandBus.update { it.copy(title = title, artist = artist, composer = composer, local = true, playing = false, canSeek = false, canSkipPrevious = false, canSkipNext = false, sourcePackage = packageName, message = "", source = localizedText(R.string.preparing_audio), artwork = if (artist.startsWith("Island Studio") || title == localizedText(R.string.test_audio_bands)) null else it.artwork) }
+        IslandBus.update { it.copy(title = title, artist = artist, composer = composer,
+            albumTitle = "",
+            lyricClock = null, local = true, playing = false, canSeek = false, canSkipPrevious = false, canSkipNext = false, sourcePackage = packageName, message = "", source = localizedText(R.string.preparing_audio), artwork = if (artist.startsWith("Island Studio") || title == localizedText(R.string.test_audio_bands)) null else it.artwork) }
         p.setOnPreparedListener {
             if (player !== p) return@setOnPreparedListener
             IslandBus.update { it.copy(canSeek = true, canSkipPrevious = true, duration = p.duration.toLong(), position = 0L) }
@@ -1441,6 +1457,8 @@ class IslandService : Service() {
         writer.println("fftRmsMb=$visualizerRmsMb fftRmsStatus=$visualizerRmsStatus outputVolumeDb=$visualizerVolumeDb")
         writer.println("paymentForeground=${DisplayPolicy.paymentForeground(state.foregroundPackage)}")
         writer.println("${MusicListener.diagnostics()} foregroundEventTime=${IslandBus.foregroundEventTime}")
+        val lyricState = LyricsRepository.current.value
+        writer.println("syncedLyricCues=${lyricState.lyrics?.lines?.size ?: 0} wordSynced=${lyricState.lyrics?.hasWordTiming() == true} lyricLoadMs=${lyricState.loadMs ?: -1L}")
     }
     override fun onDestroy() {
         if (AccessibilityControl.isSuspendedForPayPay(this)) {

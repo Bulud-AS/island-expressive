@@ -8,12 +8,23 @@
 
 **Island Expressive** は、Android 向けのインタラクティブな Material 3 Expressive ステータス Island アプリです。ランチャーを置き換えることなく、カメラパンチホール周辺に音楽操作・音声スペクトラム・ナビ案内・タイマー・通話・システム通知をまとめて表示します。
 
-- **Current version / 最新バージョン:** `1.2`
+- **Current version / 最新バージョン:** `1.2.2`
 - **Supported Android versions / 対応 Android:** Android 10 (API 29) and later (targeting Android 16 / API 36)
 - **Languages / 対応言語:** Follow device, 日本語 (Japanese), English, 简体中文 (Simplified Chinese), Español (Spanish)
 
 > Behavior can vary depending on Android version, device manufacturer, and what information each source app exposes.  
 > 動作は Android バージョン、端末メーカー（MagicOS / Motorola 等）、および各元アプリが公開する通知・メディア情報によって異なる場合があります。
+
+---
+
+## What's New in v1.2.2
+
+- Faster synced lyrics lookups, more flexible title and artist matching, and word-by-word lyrics on supported tracks. Japanese titles and lyrics are preferred when a verified match is available.
+- Tap the live spectrum to open audio output options and, where supported by the player, the playback queue. Choose the panels under **Design → Music**.
+- Adjust Island corner roundness under **Design → Size and position**.
+- Optional notifications for new GitHub releases are under **Design → General → Update notifications**. Updates are not installed automatically.
+
+Synced lyrics lookup uses LRCLIB and sends the track title, artist, album and/or duration as search metadata. For eligible Apple Music tracks, the app can look up a public song ID for a verified Japanese title.
 
 ---
 

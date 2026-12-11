@@ -4,25 +4,32 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.icu.text.Transliterator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.text.Normalizer
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 private val KanaRegex = Regex("""[\u3041-\u3096\u30A1-\u30FA\uFF66-\uFF9D]""")
 private val HanRegex = Regex("""\p{IsHan}""")
 
-internal data class LrcLine(
-    val timeMs: Long,
-    val text: String,
-)
+internal data class LyricWord(val startMs: Long, val endMs: Long?, val startChar: Int, val endChar: Int)
+internal data class LyricFrame(val text: String, val activeWord: LyricWord? = null)
+internal data class LrcLine(val timeMs: Long, val text: String, val endMs: Long? = null, val words: List<LyricWord> = emptyList())
 
 internal data class SyncedLyrics(
     val lines: List<LrcLine>,
@@ -33,27 +40,135 @@ internal data class SyncedLyrics(
         lines.any { HanRegex.containsMatchIn(it.text) }
 
 
-    fun lineAt(positionMs: Long): String? {
-        if (lines.isEmpty() || positionMs < lines.first().timeMs) return null
+    private fun nextIndex(positionMs: Long): Int {
         var low = 0
-        var high = lines.lastIndex
-        var match = -1
-        while (low <= high) {
+        var high = lines.size
+        while (low < high) {
             val mid = (low + high) ushr 1
-            if (lines[mid].timeMs <= positionMs) {
-                match = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
+            if (lines[mid].timeMs <= positionMs) low = mid + 1 else high = mid
         }
-        if (match < 0) return null
-        return lines[match].text.takeIf { it.isNotBlank() }
+        return low
     }
+
+    fun hasWordTiming(): Boolean = lines.any { it.words.isNotEmpty() }
+
+    private fun coveringLine(positionMs: Long, next: Int): LrcLine? {
+        var index = next - 1
+        while (index >= 0) {
+            val line = lines[index--]
+            // Only an explicitly blank cue suppresses the last lyric.
+            if (line.text.isNotBlank() || line.endMs == null || positionMs < line.endMs) return line
+        }
+        return null
+    }
+
+    private fun activeWord(line: LrcLine, positionMs: Long): LyricWord? =
+        if (line.endMs == null || positionMs < line.endMs) {
+            line.words.lastOrNull { it.startMs <= positionMs }
+                ?.takeIf { it.endMs == null || positionMs < it.endMs }
+        } else null
+
+    fun frameAt(positionMs: Long): LyricFrame? = coveringLine(positionMs, nextIndex(positionMs))
+        ?.takeIf { it.text.isNotBlank() }?.let { LyricFrame(it.text, activeWord(it, positionMs)) }
+
+    fun lineAt(positionMs: Long): String? = frameAt(positionMs)?.text
+
+    fun nextCueAfter(positionMs: Long): Long? {
+        val next = nextIndex(positionMs)
+        val current = coveringLine(positionMs, next)
+        return sequenceOf(
+            lines.getOrNull(next)?.timeMs,
+            current?.endMs,
+            current?.takeIf { it.text.isNotBlank() && (it.endMs == null || positionMs < it.endMs) }
+                ?.words?.firstOrNull { it.startMs > positionMs }?.startMs,
+            current?.takeIf { it.text.isNotBlank() }?.let { activeWord(it, positionMs)?.endMs },
+        ).filterNotNull().filter { it > positionMs }.minOrNull()
+    }
+}
+
+// Anchor to the player's monotonic timestamp, not the slower overlay refresh.
+data class LyricClock(val position: Long, val sampledAt: Long, val speed: Float) {
+    fun positionAt(now: Long): Long = SessionSelection.position(
+        position, sampledAt, now, speed, speed > 0f, 0L,
+    )
+
+    fun waitUntil(cueMs: Long, now: Long): Long? {
+        if (sampledAt <= 0 || !speed.isFinite() || speed <= 0f) return null
+        return ceil((cueMs - positionAt(now)) / speed.toDouble()).toLong().coerceAtLeast(1L)
+    }
+
+    // Small corrections can be media-player reporting jitter. Keep the clock anchored to a
+    // single continuous timeline until it genuinely jumps, pauses, or changes speed.
+    internal fun reconcile(next: LyricClock, now: Long): LyricClock =
+        if (speed > 0f && next.speed == speed && sampledAt in 1..now && next.sampledAt in 1..now &&
+            abs(positionAt(now) - next.positionAt(now)) <= 80L
+        ) this else next
+
+}
+
+internal object LyricsfileParser {
+    private const val Limit = 512_000
+    fun parse(raw: String?): SyncedLyrics? {
+        if (raw.isNullOrBlank() || raw.length > Limit) return null
+        return runCatching {
+            val safe = LoaderOptions().apply {
+                codePointLimit = Limit
+                nestingDepthLimit = 20
+                maxAliasesForCollections = 0
+                isAllowDuplicateKeys = false
+            }
+            val root = Yaml(SafeConstructor(safe)).load<Any?>(raw) as? Map<*, *> ?: return null
+            val rows = root["lines"] as? List<*> ?: return null
+            val lines = rows.take(1_500).mapNotNull { value ->
+                val row = value as? Map<*, *> ?: return@mapNotNull null
+                val start = time(row["start_ms"]) ?: return@mapNotNull null
+                val end = time(row["end_ms"])?.takeIf { it > start }
+                val text = row["text"]?.toString() ?: return@mapNotNull null
+                var index = 0
+                val words = (row["words"] as? List<*>).orEmpty().take(500).mapNotNull word@{ word ->
+                    val data = word as? Map<*, *> ?: return@word null
+                    val valueText = data["text"]?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return@word null
+                    val wordStart = time(data["start_ms"])?.takeIf { it >= start && (end == null || it < end) } ?: return@word null
+                    val wordEnd = time(data["end_ms"])?.takeIf { it > wordStart }?.let { if (end != null) minOf(it, end) else it }
+                    val from = text.indexOf(valueText, startIndex = index)
+                    if (from < 0) return@word null
+                    index = from + valueText.length
+                    LyricWord(wordStart, wordEnd, from, index)
+                }.sortedBy { it.startMs }
+                LrcLine(start, text, end, words)
+            }.sortedBy { it.timeMs }
+            lines.takeIf { it.any { line -> line.text.isNotBlank() } }?.let(::SyncedLyrics)
+        }.getOrNull()
+    }
+
+    private fun time(value: Any?): Long? = (value as? Number)?.toLong()?.takeIf { it in 0L..86_400_000L }
 }
 
 internal object LrcParser {
     private val TagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+
+    private val WordTag = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
+
+    private fun time(match: MatchResult): Long {
+        val ms = match.groupValues[3].padEnd(3, '0').toLongOrNull() ?: 0L
+        return (match.groupValues[1].toLong() * 60L + match.groupValues[2].toLong()) * 1000L + ms
+    }
+
+    private fun lineWithWords(startMs: Long, raw: String): LrcLine {
+        val tags = WordTag.findAll(raw).toList()
+        if (tags.isEmpty()) return LrcLine(startMs, raw.trim())
+        val text = StringBuilder(raw.substring(0, tags.first().range.first))
+        val words = mutableListOf<LyricWord>()
+        tags.forEachIndexed { i, tag ->
+            val next = tags.getOrNull(i + 1)
+            val segment = raw.substring(tag.range.last + 1, next?.range?.first ?: raw.length)
+            val start = time(tag)
+            val from = text.length
+            text.append(segment)
+            if (segment.isNotBlank()) words += LyricWord(start, next?.let(::time)?.takeIf { it > start }, from, text.length)
+        }
+        return LrcLine(startMs, text.toString(), words = words.sortedBy { it.startMs })
+    }
 
     fun parse(rawLrc: String?): SyncedLyrics? {
         if (rawLrc.isNullOrBlank()) return null
@@ -62,19 +177,11 @@ internal object LrcParser {
             val line = rawLine.trim()
             if (line.isEmpty()) return@forEach
             val matches = TagRegex.findAll(line).toList()
-            if (matches.isEmpty()) return@forEach
-            val lyric = line.substring(matches.last().range.last + 1).trim()
-            for (m in matches) {
-                val min = m.groupValues[1].toLongOrNull() ?: continue
-                val sec = m.groupValues[2].toLongOrNull() ?: continue
-                val fracRaw = m.groupValues[3]
-                val ms = when (fracRaw.length) {
-                    0 -> 0L
-                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                    else -> fracRaw.take(3).toLongOrNull() ?: 0L
-                }
-                parsed += LrcLine(timeMs = (min * 60L + sec) * 1000L + ms, text = lyric)
+            if (matches.isEmpty()) {
+                WordTag.find(line)?.takeIf { it.range.first == 0 }?.let { parsed += lineWithWords(time(it), line) }
+            } else {
+                val lyric = line.substring(matches.last().range.last + 1).trim()
+                matches.forEach { parsed += lineWithWords(time(it), lyric) }
             }
         }
         if (parsed.isEmpty()) return null
@@ -110,19 +217,27 @@ internal object LyricsPreferences {
     }
 }
 
+internal data class LyricTrackRequest(
+    val title: String, val artist: String, val duration: Long, val alternateTitle: String, val album: String = "",
+    val appleMusic: Boolean = false, val appleCatalogId: String? = null,
+)
+
 internal data class TrackLyricsState(
     val trackKey: String = "",
     val lyrics: SyncedLyrics? = null,
+    val localizedTitle: String = "",
+    val loadMs: Long? = null,
 )
 
 internal object LyricsRepository {
+    private data class LyricLookup(val lyrics: SyncedLyrics?, val localizedTitle: String)
     private const val MaxCacheEntries = 48
-    private const val TimeoutMs = 5_000
+    private const val TimeoutMs = 3_000
     private const val SameTrackDurationToleranceSec = 6L
     private const val TransliterationDurationToleranceSec = 4L
     private val cacheLock = Any()
-    private val cache = object : LinkedHashMap<String, SyncedLyrics?>(MaxCacheEntries, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SyncedLyrics?>?): Boolean =
+    private val cache = object : LinkedHashMap<String, LyricLookup>(MaxCacheEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricLookup>?): Boolean =
             size > MaxCacheEntries
     }
 
@@ -132,6 +247,7 @@ internal object LyricsRepository {
     // Verified title variants. Scope each alias to the artist to avoid matching covers.
     private val OriginalTitleAliases = mapOf(
         "nobodyknows" to mapOf("kokoroodoru" to "ココロオドル"),
+        "mariyatakeuchi" to mapOf("genkiwodashite" to "元気を出して"),
     )
 
     private fun matchKey(value: String): String =
@@ -140,6 +256,11 @@ internal object LyricsRepository {
     private fun originalTitleAlias(title: String, artist: String): String? =
         OriginalTitleAliases[artistKey(artist)]?.get(matchKey(normalizeTrackTitle(title)))
 
+    private val verifiedArtistNames = mapOf(
+        "竹内まりや" to "Mariya Takeuchi",
+        "\u30AA\u30FC\u30B1\u30FC\u30B4\u30FC" to "OK Go",
+        "sos\u30D0\u30F3\u30C9" to "S.O.S. Band",
+    )
     private val artistAliases = mapOf(
         "ノーバディノウズ" to "nobodyknows",
         "エメ" to "aimer",
@@ -147,14 +268,108 @@ internal object LyricsRepository {
     private val latinName = Regex("""[\p{IsLatin}\p{M}0-9\p{Z}\p{Punct}]+""")
     private val kanaName = Regex("""[\u3041-\u3096\u30A1-\u30FA\u30FC\u30FB0-9\p{Z}\p{Punct}]+""")
     private var kanaToLatin: Transliterator? = null
+    private var latinToHiragana: Transliterator? = null
+
+    internal fun hasJapaneseTitle(value: String): Boolean =
+        KanaRegex.containsMatchIn(value) || HanRegex.containsMatchIn(value)
+
+    internal fun romanTitleQueries(title: String): List<String> {
+        val clean = title.trim()
+        if (clean.length !in 6..70 || !latinName.matches(clean) || !LatinLetter.containsMatchIn(clean)) return emptyList()
+        val spaced = clean.replace(Regex("""(?<=[a-z])(?=[A-Z])"""), " ")
+        val queries = mutableListOf<String>()
+        if (spaced != clean) queries += spaced
+        val lower = clean.lowercase()
+        if (lower.all { it in 'a'..'z' }) {
+            for (particle in listOf("wo", "no", "ni", "wa", "ga", "to", "mo", "de")) {
+                var i = lower.indexOf(particle, 3)
+                while (i >= 3 && i + particle.length <= lower.length - 3) {
+                    queries += lower.substring(0, i) + " " + particle + " " + lower.substring(i + particle.length)
+                    i = lower.indexOf(particle, i + 1)
+                }
+            }
+        }
+        return queries.distinct().take(3)
+    }
+
+    @Synchronized private fun romanToKana(name: String): String? = runCatching {
+        val engine = latinToHiragana ?: Transliterator.getInstance("Latin-Hiragana").also { latinToHiragana = it }
+        engine.transliterate(name.lowercase()).takeIf {
+            KanaRegex.containsMatchIn(it) && !LatinLetter.containsMatchIn(it)
+        }
+    }.getOrNull()
+
+    internal fun kanaTitleRomanMatch(
+        a: String, b: String, transliterate: (String) -> String? = ::romanizeKana,
+    ): Boolean {
+        val (kana, latin) = when {
+            kanaName.matches(a) && KanaRegex.containsMatchIn(a) && latinName.matches(b) -> a to b
+            kanaName.matches(b) && KanaRegex.containsMatchIn(b) && latinName.matches(a) -> b to a
+            else -> return false
+        }
+        fun normalize(name: String) = latinKey(name)
+            .replace("shi", "si").replace("chi", "ti").replace("tsu", "tu")
+            .replace("ji", "zi").replace("fu", "hu").replace("ou", "o").replace("oo", "o").replace("uu", "u")
+        val key = normalize(latin)
+        return key.length >= 5 && transliterate(kana)?.let(::normalize) == key
+    }
+
+    private val PublicAppleId = Regex("""[0-9]{6,16}""")
+    internal fun appleCatalogSongId(mediaId: String, mediaUri: String = ""): String? {
+        PublicAppleId.matchEntire(mediaId.trim())?.let { return it.value }
+        for (value in listOf(mediaId, mediaUri)) {
+            val uri = runCatching { URI(value) }.getOrNull() ?: continue
+            if (!"https".equals(uri.scheme, true) ||
+                !("music.apple.com".equals(uri.host, true) || "itunes.apple.com".equals(uri.host, true)) ||
+                uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+            ) continue
+            val path = uri.path.orEmpty().split('/').filter(String::isNotBlank)
+            if (!path.any { it == "album" || it == "song" }) continue
+            val id = uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("i=") }?.substring(2)
+            if (id != null && PublicAppleId.matches(id)) return id
+            if ("song" in path) path.lastOrNull()?.takeIf(PublicAppleId::matches)?.let { return it }
+        }
+        return null
+    }
+
+    private data class CatalogTitle(val title: String, val checkedAtNs: Long)
+    private val appleTitles = LinkedHashMap<String, CatalogTitle>(32, 0.75f, true)
+
+    private fun catalogJapaneseTitle(request: LyricTrackRequest): String {
+        val id = request.appleCatalogId ?: return ""
+        if (!request.appleMusic || !PublicAppleId.matches(id) || request.duration <= 0L ||
+            hasJapaneseTitle(request.title) || hasJapaneseTitle(request.alternateTitle) ||
+            originalTitleAlias(request.title, request.artist) != null
+        ) return ""
+        val cacheId = "$id:${request.duration / 1000}"
+        val prior = synchronized(cacheLock) { appleTitles[cacheId] }
+        if (prior != null && (prior.title.isNotEmpty() || System.nanoTime() - prior.checkedAtNs < 300_000_000_000L)) return prior.title
+        // Only Apple's public song ID is sent to Apple; never a player token or credentials.
+        val raw = requestJson("https://itunes.apple.com/lookup?id=$id&country=JP&entity=song", 2500)
+        val results = raw?.let { runCatching { JSONObject(it).optJSONArray("results") }.getOrNull() }
+        var title = ""
+        if (results != null) for (n in 0 until results.length().coerceAtMost(16)) {
+            val item = results.optJSONObject(n) ?: continue
+            val time = item.optLong("trackTimeMillis", -1L)
+            if (item.optString("trackId") != id || item.optString("kind") != "song" ||
+                time <= 0L || abs(time - request.duration) > 5_000L) continue
+            title = item.optString("trackName").trim().takeIf(::hasJapaneseTitle).orEmpty()
+            if (title.isNotBlank()) break
+        }
+        synchronized(cacheLock) {
+            appleTitles[cacheId] = CatalogTitle(title, System.nanoTime())
+            if (appleTitles.size > MaxCacheEntries) appleTitles.remove(appleTitles.keys.first())
+        }
+        return title
+    }
 
     private fun artistKey(value: String): String {
         val key = matchKey(value)
-        return artistAliases[key] ?: key
+        return verifiedArtistNames[key]?.let(::matchKey) ?: artistAliases[key] ?: key
     }
 
     @Synchronized private fun romanizeKana(name: String): String? = runCatching {
-        val engine = kanaToLatin ?: Transliterator.getInstance("Katakana-Latin").also { kanaToLatin = it }
+        val engine = kanaToLatin ?: Transliterator.getInstance("Hiragana-Katakana; Katakana-Latin").also { kanaToLatin = it }
         engine.transliterate(name)
     }.getOrNull()
 
@@ -172,8 +387,24 @@ internal object LyricsRepository {
         if (expectedKey.isEmpty() || candidateKey.isEmpty()) return false
         if (expectedKey == candidateKey) return true
         if (!closeDuration) return false
+        if (mixedArtistMatches(expected, candidate)) return true
+        // Allow reordered Latin credits and a single exact credited performer within a collaboration.
+        // Do not use substring matching or treat two different groups as the same artist.
+        val aCredits = artistCredits(expected)
+        val bCredits = artistCredits(candidate)
+        if (aCredits.size > 1 && bCredits.size > 1) return aCredits == bCredits
+        if (aCredits.size != bCredits.size &&
+            (aCredits.size == 1 || bCredits.size == 1) &&
+            aCredits.intersect(bCredits).any { it.length >= 5 }
+        ) return true
         val a = Normalizer.normalize(expected.trim(), Normalizer.Form.NFKC)
         val b = Normalizer.normalize(candidate.trim(), Normalizer.Form.NFKC)
+        if (latinName.matches(a) && latinName.matches(b)) {
+            if (latinKey(a) == latinKey(b)) return true
+            val aWords = latinWords(a)
+            val bWords = latinWords(b)
+            if (aWords.size >= 2 && aWords == bWords) return true
+        }
         val (kana, latin) = when {
             kanaName.matches(a) && KanaRegex.containsMatchIn(a) && latinName.matches(b) -> a to b
             kanaName.matches(b) && KanaRegex.containsMatchIn(b) && latinName.matches(a) -> b to a
@@ -183,16 +414,56 @@ internal object LyricsRepository {
         return key.length >= 4 && romanize(kana)?.let(::latinKey) == key
     }
 
+    private val CreditSeparator = Regex("""\s+(?:feat\.?|ft\.?|featuring|with|and|x|&)\s+|\s*[;,、＆&]\s*""", RegexOption.IGNORE_CASE)
+    private fun artistCredits(name: String): Set<String> =
+        CreditSeparator.split(Normalizer.normalize(name, Normalizer.Form.NFKC))
+            .map(::artistKey).filter(String::isNotEmpty).toSet()
+    private val LatinLetter = Regex("""\p{IsLatin}""")
+    private val LeadingThe = Regex("""^the\s+""", RegexOption.IGNORE_CASE)
+    private val MixedCreditTerms = mapOf(
+        "\u30AA\u30FC\u30B1\u30B9\u30C8\u30E9" to "Orchestra",
+        "\u30AB\u30EB\u30C6\u30C3\u30C8" to "Quartet",
+        "\u30D0\u30F3\u30C9" to "Band",
+        "\u30C8\u30EA\u30AA" to "Trio",
+        "\u30C7\u30E5\u30AA" to "Duo",
+    )
+
+    // Keep the distinctive part of the credit intact, translating only common ensemble terms.
+    // No relaxed comparison unless at least one side is actually a mixed-script credit.
+    internal fun mixedArtistSearchName(name: String): String? {
+        val input = Normalizer.normalize(name.trim(), Normalizer.Form.NFKC)
+        if (!LatinLetter.containsMatchIn(input) || !KanaRegex.containsMatchIn(input)) return null
+        var rewritten = input
+        MixedCreditTerms.forEach { (local, latin) -> rewritten = rewritten.replace(local, " $latin ") }
+        val output = rewritten.trim().replace(Regex("""\s+"""), " ")
+        return output.takeIf { it != input && latinName.matches(it) }
+    }
+
+    private fun mixedArtistMatches(expected: String, candidate: String): Boolean {
+        val a = mixedArtistSearchName(expected)
+        val b = mixedArtistSearchName(candidate)
+        if (a == null && b == null) return false
+        val key = latinKey(LeadingThe.replace(a ?: expected.trim(), ""))
+        return key.length >= 5 && key == latinKey(LeadingThe.replace(b ?: candidate.trim(), ""))
+    }
+
+    private fun latinWords(name: String): List<String> =
+        Regex("""\p{IsLatin}[\p{IsLatin}\p{M}]*""").findAll(name).map { latinKey(it.value) }.sorted().toList()
+
     internal fun appleMusicDisplayTitle(title: String, alternateTitle: String, artist: String): String {
         if (KanaRegex.containsMatchIn(title) || HanRegex.containsMatchIn(title)) return title
         if (KanaRegex.containsMatchIn(alternateTitle) || HanRegex.containsMatchIn(alternateTitle)) return alternateTitle
         return originalTitleAlias(title, artist) ?: title
     }
 
-    internal fun lyricSearchTitles(title: String, artist: String): List<String> {
+    internal fun lyricSearchTitles(title: String, artist: String, alternateTitle: String = ""): List<String> {
         val normalized = normalizeTrackTitle(title)
+        val alternate = normalizeTrackTitle(alternateTitle).takeIf { it.isNotBlank() }
         val alias = originalTitleAlias(normalized, artist)
-        return listOfNotNull(alias, normalized).distinct()
+        val foreign = LocalizedForeignTitles[artistKey(artist)]?.get(matchKey(normalized))
+        return listOfNotNull(alias, foreign, alternate, normalized).distinctBy(::matchKey)
+            .let { titles -> if (titles.lastOrNull() == normalized) titles
+                else titles.filterNot { matchKey(it) == matchKey(normalized) } + normalized }
     }
 
     internal fun matchesSearchResult(
@@ -207,10 +478,30 @@ internal object LyricsRepository {
             titles.any { matchKey(it) == trackKey }
     }
 
-    private fun expectsJapanese(title: String, artist: String): Boolean =
-        KanaRegex.containsMatchIn(artist) || lyricSearchTitles(title, artist).any(KanaRegex::containsMatchIn)
+    private val HiraganaRegex = Regex("""[\u3041-\u3096]""")
+    private val LocalizedForeignTitles = mapOf(
+        "sosband" to mapOf(
+            "\u30A4\u30FC\u30F4\u30F3\u30DB\u30A8\u30F3\u30E6\u30FC\u30B9\u30EA\u30FC\u30D7" to "Even When You Sleep",
+        ),
+    )
+    private val LocalizedAlbums = mapOf(
+        "sosband" to mapOf("\u30B5\u30F3\u30BA\u30AA\u30D6\u30BF\u30A4\u30E0" to "Sands of Time"),
+    )
+    private val BonusEdition = Regex("""\s*\+\s*\d+\s*$""")
+    private fun normalizedAlbum(name: String, artist: String): String {
+        val clean = BonusEdition.replace(name.trim(), "")
+        return LocalizedAlbums[artistKey(artist)]?.get(matchKey(clean)) ?: clean
+    }
+
+    private fun expectsJapanese(title: String, artist: String): Boolean {
+        val variants = lyricSearchTitles(title, artist)
+        return variants.any { HiraganaRegex.containsMatchIn(it) || HanRegex.containsMatchIn(it) } ||
+            variants.any { variant ->
+                OriginalTitleAliases[artistKey(artist)]?.values?.any { matchKey(it) == matchKey(variant) } == true
+            }
+    }
     private val NoiseSuffixRegex = Regex(
-        """\s*[\(\[【](?:official\s*(?:music\s*)?video|mv|lyric\s*video|audio|live|remaster(?:ed)?(?:\s*\d{4})?|feat\.?[^)\]】]*)[\)\]】]""",
+        """\s*[\(\[【](?:official\s*(?:music\s*)?video|mv|lyric\s*video|audio|live|(?:\d{4}\s+)?remaster(?:ed)?(?:\s*\d{4})?|feat\.?[^)\]】]*)[\)\]】]""",
         RegexOption.IGNORE_CASE,
     )
     private val DashRemasterRegex = Regex(
@@ -232,31 +523,51 @@ internal object LyricsRepository {
         currentMutable.value = TrackLyricsState()
     }
 
-    suspend fun loadForTrack(title: String, artist: String, durationMs: Long) {
+    suspend fun loadForTrack(
+        title: String, artist: String, durationMs: Long, alternateTitle: String = "", album: String = "",
+        appleMusic: Boolean = false, appleCatalogId: String? = null,
+    ) {
         val cleanTitle = title.trim()
         val cleanArtist = artist.trim()
-        if (cleanTitle.isBlank() || cleanArtist.isBlank()) {
+        if (cleanTitle.isBlank() || (cleanArtist.isBlank() && album.isBlank())) {
             clearCurrent()
             return
         }
         val key = buildTrackKey(cleanTitle, cleanArtist, durationMs)
-        val cached = synchronized(cacheLock) {
-            if (cache.containsKey(key)) true to cache[key] else false to null
-        }
-        if (cached.first) {
-            currentMutable.value = TrackLyricsState(trackKey = key, lyrics = cached.second)
+        val request = LyricTrackRequest(cleanTitle, cleanArtist, durationMs, alternateTitle, album, appleMusic, appleCatalogId)
+        val cacheKey = "$key|${alternateTitle.trim().lowercase()}|${album.trim().lowercase()}|$appleMusic|$appleCatalogId"
+        val started = System.nanoTime()
+        val cached = synchronized(cacheLock) { cache[cacheKey] }
+        if (cached != null) {
+            currentMutable.value = TrackLyricsState(key, cached.lyrics, cached.localizedTitle, loadMs = 0L)
             return
         }
-        currentMutable.value = TrackLyricsState(trackKey = key, lyrics = null)
-        val fetched = withContext(Dispatchers.IO) {
-            fetchSyncedLyrics(cleanTitle, cleanArtist, durationMs)
+        if (currentMutable.value.trackKey != key) currentMutable.value = TrackLyricsState(trackKey = key)
+        suspend fun show(fetched: LyricLookup) {
+            currentCoroutineContext().ensureActive()
+            val previous = currentMutable.value
+            if (previous.trackKey != key) return
+            val found = fetched.lyrics
+            if (found != null) synchronized(cacheLock) { cache[cacheKey] = fetched }
+            if (found != null || fetched.localizedTitle.isNotBlank()) {
+                currentMutable.value = TrackLyricsState(
+                    key, found ?: previous.lyrics, fetched.localizedTitle.ifBlank { previous.localizedTitle },
+                    previous.loadMs ?: found?.let { (System.nanoTime() - started) / 1_000_000L },
+                )
+            }
         }
-        synchronized(cacheLock) {
-            cache[key] = fetched
+        var fetched = withContext(Dispatchers.IO) { fetchSyncedLyrics(request) }
+        show(fetched)
+        // Update the optional display title independently of a successful lyrics fetch.
+        if (fetched.lyrics != null) {
+            val catalog = withContext(Dispatchers.IO) { catalogJapaneseTitle(request) }
+            if (catalog.isNotBlank() && catalog != fetched.localizedTitle) show(fetched.copy(localizedTitle = catalog))
+            return
         }
-        if (currentMutable.value.trackKey == key) {
-            currentMutable.value = TrackLyricsState(trackKey = key, lyrics = fetched)
-        }
+        // A short network outage must not hide lyrics until the next process restart.
+        delay(4_000L)
+        fetched = withContext(Dispatchers.IO) { fetchSyncedLyrics(request) }
+        show(fetched)
     }
 
     internal fun selectBestCandidate(
@@ -294,14 +605,15 @@ internal object LyricsRepository {
         durationSec: Long?,
         exact: (String) -> Pair<SyncedLyrics, Long?>?,
         search: (String, List<String>) -> List<Pair<SyncedLyrics, Long?>>,
+        alternateTitle: String = "",
     ): SyncedLyrics? {
-        val titles = lyricSearchTitles(title, artist)
+        val titles = lyricSearchTitles(title, artist, alternateTitle)
         val candidates = mutableListOf<Pair<SyncedLyrics, Long?>>()
         fun best() = selectBestCandidate(candidates, title, artist, durationSec)
         val original = titles.last()
-        if (titles.size > 1) {
-            // Search the original-language title even when the player only gives a romanization.
-            candidates += search(titles.first(), titles)
+        for (alternate in titles.dropLast(1)) {
+            // Search alternate metadata, e.g. a Japanese display title alongside a romanization.
+            candidates += search(alternate, titles)
             best()?.takeIf { it.containsKana() }?.let { return it }
         }
         exact(original)?.let { candidates += it }
@@ -311,50 +623,273 @@ internal object LyricsRepository {
         return best()
     }
 
-    private fun fetchSyncedLyrics(title: String, artist: String, durationMs: Long): SyncedLyrics? {
-        val durationSec = if (durationMs > 0L) (durationMs / 1000.0).roundToLong() else null
-        val encArtist = URLEncoder.encode(artist, "UTF-8")
-        fun JSONObject.toCandidate(acceptedTitles: List<String>): Pair<SyncedLyrics, Long?>? {
-            val duration = optDouble("duration", -1.0).takeIf { it.isFinite() && it > 0.0 }?.roundToLong()
-            // Only exact/known artist aliases may use the wider window. A generic
-            // cross-script transliteration must still fit within four seconds.
-            val closeDuration = durationSec != null && duration != null &&
-                abs(duration - durationSec) <= TransliterationDurationToleranceSec
-            if (!matchesSearchResult(optString("trackName"), optString("artistName"), acceptedTitles, artist, closeDuration)) return null
-            val lyrics = LrcParser.parse(optString("syncedLyrics")) ?: return null
-            if (lyrics.lines.none { it.text.isNotBlank() }) return null
-            return lyrics to duration
-        }
-        return findPreferredLyrics(
-            title, artist, durationSec,
-            exact = { queryTitle ->
-                if (durationSec == null || durationSec <= 0L) null else {
-                    val encTitle = URLEncoder.encode(queryTitle, "UTF-8")
-                    requestJson("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist&duration=$durationSec")
-                        ?.let { runCatching { JSONObject(it) }.getOrNull()?.toCandidate(lyricSearchTitles(title, artist)) }
-                }
-            },
-            search = { queryTitle, acceptedTitles ->
-                val encTitle = URLEncoder.encode(queryTitle, "UTF-8")
-                fun collect(query: String): List<Pair<SyncedLyrics, Long?>> {
-                    val array = requestJson(query)?.let { runCatching { JSONArray(it) }.getOrNull() }
-                        ?: return emptyList()
-                    return (0 until array.length()).mapNotNull { array.optJSONObject(it)?.toCandidate(acceptedTitles) }
-                }
-                val base = "https://lrclib.net/api/search?track_name=$encTitle"
-                val narrow = collect("$base&artist_name=$encArtist")
-                if (selectBestCandidate(narrow, title, artist, durationSec)?.containsKana() == true) narrow
-                else narrow + collect(base)
-            },
-        )
+    private data class SearchHit(val data: JSONObject, val points: Int)
+    private val EditionMarker = Regex("""\b(live|acoustic|remix|demo|instrumental|karaoke|medley|mashup|cover|tribute)\b""", RegexOption.IGNORE_CASE)
+    private val AlternateTitleSeparator = Regex("""\s+[-–—/|]\s+|[【】〈〉《》（）()]""")
+    private val TitleStemSeparator = Regex("""[☆★・●]|\s+[-–—/|]\s+""")
+    private val NameWord = Regex("""[\p{L}\p{N}][\p{L}\p{N}\p{M}]*""")
+
+    private fun shareTitleScripts(a: String, b: String): Boolean {
+        val aJapanese = KanaRegex.containsMatchIn(a) || HanRegex.containsMatchIn(a)
+        val bJapanese = KanaRegex.containsMatchIn(b) || HanRegex.containsMatchIn(b)
+        return aJapanese == bJapanese
     }
 
+    private fun separatedTitleParts(value: String): List<String> {
+        val parts = AlternateTitleSeparator.split(value).map(String::trim).filter(String::isNotBlank)
+        // Do not split ordinary subtitles or medleys: only treat differently scripted parts as title aliases.
+        return if (parts.any { a -> parts.any { b -> !shareTitleScripts(a, b) } }) parts else emptyList()
+    }
 
-    private fun requestJson(urlString: String): String? = runCatching {
+    private fun titleForms(value: String): List<String> =
+        (listOf(value, normalizeTrackTitle(value)) + separatedTitleParts(value)).distinctBy(::matchKey)
+
+    private fun wordKeys(value: String): List<String> =
+        NameWord.findAll(Normalizer.normalize(value, Normalizer.Form.NFKC))
+            .map { latinKey(it.value) }.filter(String::isNotBlank).toList()
+
+    private fun containedTitle(left: String, right: String): Boolean {
+        if (!shareTitleScripts(left, right)) return false
+        val a = matchKey(left)
+        val b = matchKey(right)
+        val (short, long) = if (a.length <= b.length) a to b else b to a
+        if (short == long) return false
+        val japanese = (KanaRegex.containsMatchIn(left) || HanRegex.containsMatchIn(left))
+        if (japanese) return short.length >= 5 && long.startsWith(short)
+        val (shortWords, longWords) = if (a.length <= b.length) wordKeys(left) to wordKeys(right)
+            else wordKeys(right) to wordKeys(left)
+        if (short.length < 8 || shortWords.isEmpty() || shortWords.size >= longWords.size) return false
+        return longWords.windowed(shortWords.size).any { it == shortWords }
+    }
+
+    private fun containedArtist(expected: String, candidate: String): Boolean {
+        val a = wordKeys(LeadingThe.replace(expected.trim(), ""))
+        val b = wordKeys(LeadingThe.replace(candidate.trim(), ""))
+        val (short, long) = if (a.size <= b.size) a to b else b to a
+        if (short.size < 2 || short.size >= long.size || short.sumOf(String::length) < 8) return false
+        return long.windowed(short.size).any { it == short }
+    }
+
+    private fun withinEdits(a: String, b: String, limit: Int): Boolean {
+        if (abs(a.length - b.length) > limit || a.length > 200 || b.length > 200) return false
+        var previous = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val row = IntArray(b.length + 1)
+            row[0] = i + 1
+            for (j in b.indices) {
+                row[j + 1] = minOf(row[j] + 1, previous[j + 1] + 1, previous[j] + if (a[i] == b[j]) 0 else 1)
+            }
+            if (row.min() > limit) return false
+            previous = row
+        }
+        return previous.last() <= limit
+    }
+
+    private fun phoneticTitleMatch(left: String, right: String, albumMatches: Boolean): Boolean {
+        val (kana, latin) = when {
+            kanaName.matches(left) && KanaRegex.containsMatchIn(left) && latinName.matches(right) -> left to right
+            kanaName.matches(right) && KanaRegex.containsMatchIn(right) && latinName.matches(left) -> right to left
+            else -> return false
+        }
+        fun skeleton(text: String) = latinKey(text).replace('l', 'r').replace('v', 'b')
+            .replace(Regex("[aeiouw]"), "").replace(Regex("""(.)\1+"""), "$1")
+        val a = skeleton(romanizeKana(kana) ?: return false)
+        val b = skeleton(latin)
+        val minLength = if (albumMatches) 5 else 7
+        return minOf(a.length, b.length) >= minLength && withinEdits(a, b, if (albumMatches) 2 else 1)
+    }
+
+    internal fun candidatePoints(
+        request: LyricTrackRequest, candidateTitle: String, candidateArtist: String,
+        candidateAlbum: String, candidateDuration: Double?,
+    ): Int? {
+        val titleVariants = lyricSearchTitles(request.title, request.artist, request.alternateTitle)
+            .flatMap(::titleForms)
+        val titles = titleVariants.map(::matchKey)
+        val candidateForms = titleForms(candidateTitle)
+        val title = matchKey(normalizeTrackTitle(candidateTitle))
+        if (title.isBlank()) return null
+        val titleExact = candidateForms.any { matchKey(it) in titles }
+        val delta = candidateDuration?.takeIf { it.isFinite() && it > 0 }
+            ?.let { if (request.duration > 0) abs(it - request.duration / 1000.0) else null }
+        val albumExact = request.album.isNotBlank() &&
+            matchKey(normalizedAlbum(request.album, request.artist)) == matchKey(normalizedAlbum(candidateAlbum, request.artist))
+        val artistExact = request.artist.isNotBlank() && artistKey(request.artist) == artistKey(candidateArtist)
+        val mixedExact = mixedArtistMatches(request.artist, candidateArtist)
+        val close = delta != null && delta <= 5.0
+        val artistEquivalent = artistExact || mixedExact || artistMatches(request.artist, candidateArtist, close) ||
+            (request.artist.isNotBlank() && candidateArtist.isNotBlank() && close &&
+                latinName.matches(request.artist.trim()) && latinName.matches(candidateArtist.trim()) &&
+                latinKey(LeadingThe.replace(request.artist.trim(), "")) == latinKey(LeadingThe.replace(candidateArtist.trim(), "")))
+        // Album+track+time can rescue missing artist metadata, but never override a known different artist.
+        val missingArtistUsable = (request.artist.isBlank() || candidateArtist.isBlank()) && albumExact &&
+            delta != null && delta <= 2.0 && titleExact
+        val artistPartial = delta != null && delta <= 2.5 && containedArtist(request.artist, candidateArtist)
+        val titlePartial = delta != null && delta <= 2.5 &&
+            titleVariants.any { a -> candidateForms.any { b -> containedTitle(a, b) } }
+        val canUseBothPartial = artistPartial && titlePartial && albumExact && delta != null && delta <= 1.0
+        if (!artistEquivalent && !missingArtistUsable && !(artistPartial && titleExact) && !canUseBothPartial) return null
+        val likelyLocalized = (artistExact || mixedExact) && delta != null && delta <= 3.0 &&
+            titleVariants.any { a -> candidateForms.any { b -> kanaTitleRomanMatch(a, b) || phoneticTitleMatch(a, b, albumExact) } }
+        val canUseTitlePartial = titlePartial && (artistEquivalent || canUseBothPartial)
+        if (!titleExact && !likelyLocalized && !canUseTitlePartial && (!(artistExact || mixedExact) || !close ||
+                titles.none { it.length >= 7 && withinEdits(it, title, if (it.length >= 14) 2 else 1) })) return null
+        val expectedEdition = EditionMarker.find(request.title)?.value?.lowercase()
+        val candidateEdition = EditionMarker.find(candidateTitle)?.value?.lowercase()
+        if (expectedEdition != candidateEdition && (expectedEdition != null || candidateEdition != null) &&
+            (!albumExact || delta == null || delta > 2.0)) return null
+        val tolerance = when {
+            (artistExact || mixedExact) && titleExact && albumExact -> 14.0
+            (artistExact || mixedExact) && titleExact -> 8.0
+            else -> 5.0
+        }
+        if (delta != null && delta > tolerance) return null
+        return (if (titleExact) 60 else if (canUseTitlePartial) 49 else 43) +
+            (if (artistExact) 44 else if (mixedExact) 42 else if (artistEquivalent) 33 else if (artistPartial) 25 else 22) +
+            (if (albumExact) 13 else 0) - (delta?.times(3)?.roundToLong()?.toInt() ?: 6)
+    }
+
+    internal fun isConfidentLyricHit(
+        request: LyricTrackRequest, track: String, artist: String, durationSec: Double?,
+    ): Boolean {
+        if (request.duration <= 0L || durationSec == null || abs(durationSec - request.duration / 1000.0) > 3.0) return false
+        val names = lyricSearchTitles(request.title, request.artist, request.alternateTitle).flatMap(::titleForms)
+        val artistMatches = artistKey(request.artist).isNotBlank() && (artistKey(request.artist) == artistKey(artist) ||
+            mixedArtistSearchName(request.artist)?.let { artistKey(it) == artistKey(artist) } == true)
+        return artistMatches && titleForms(track).any { candidate ->
+            names.any { matchKey(it) == matchKey(candidate) }
+        }
+    }
+
+    private suspend fun fetchSyncedLyrics(input: LyricTrackRequest): LyricLookup {
+        var catalogTitle = ""
+        var request = input
+        val titles = lyricSearchTitles(input.title, input.artist, input.alternateTitle)
+        val artist = request.artist
+        val queryArtist = verifiedArtistNames[matchKey(artist)] ?: mixedArtistSearchName(artist) ?: artist
+        val base = "https://lrclib.net/api"
+        val hits = linkedMapOf<String, SearchHit>()
+        val queries = HashSet<String>()
+        val parsed = HashMap<JSONObject, SyncedLyrics?>()
+        fun hasSync() = hits.values.any { it.data.optBoolean("hasWordSync") || it.data.optString("syncedLyrics").contains('[') }
+        fun localized(winner: LyricLookup?) = LyricLookup(
+            winner?.lyrics,
+            if (request.appleMusic) catalogTitle.ifBlank {
+                originalTitleAlias(request.title, artist) ?: winner?.localizedTitle.orEmpty()
+            } else "",
+        )
+        fun best(confidentOnly: Boolean = false): LyricLookup? {
+            val nativeScript = expectsJapanese(request.title, artist) || hasJapaneseTitle(catalogTitle)
+            return hits.values.asSequence().filter { hit ->
+                val data = hit.data
+                !confidentOnly || isConfidentLyricHit(request, data.optString("trackName"), data.optString("artistName"),
+                    data.optDouble("duration", -1.0).takeIf { it > 0 })
+            }.sortedByDescending { it.points + if (it.data.optBoolean("hasWordSync")) 8 else 0 }
+                .take(24).mapNotNull { hit ->
+                    val data = hit.data
+                    val lyrics = if (parsed.containsKey(data)) parsed[data] else {
+                        val lrc = data.optString("syncedLyrics", "")
+                        val yaml = data.optString("lyricsfile", "")
+                        (if (data.optBoolean("hasWordSync") || lrc.isBlank() || lrc == "null") {
+                            LyricsfileParser.parse(yaml) ?: LrcParser.parse(lrc)
+                        } else LrcParser.parse(lrc) ?: LyricsfileParser.parse(yaml)).also { parsed[data] = it }
+                    }
+                    if (lyrics == null || lyrics.lines.none { it.text.isNotBlank() } ||
+                        (nativeScript && !lyrics.containsJapaneseScript())) return@mapNotNull null
+                    val quality = (if (lyrics.hasWordTiming()) 8 else 0) + (if (lyrics.containsKana()) 16 else 0)
+                    val native = titleForms(data.optString("trackName")).lastOrNull(::hasJapaneseTitle).orEmpty()
+                    (hit.points + quality) to LyricLookup(lyrics, native)
+                }.maxByOrNull { it.first }?.second
+        }
+        fun collect(obj: JSONObject) {
+            if (obj.optBoolean("instrumental")) return
+            val score = candidatePoints(request, obj.optString("trackName"), obj.optString("artistName"),
+                obj.optString("albumName"), obj.optDouble("duration", -1.0).takeIf { it > 0 }) ?: return
+            val id = obj.optString("id").ifBlank { obj.optString("trackName") + "|" + obj.optString("artistName") + "|" + obj.optString("duration") }
+            if (hits[id]?.points?.let { it > score } != true) hits[id] = SearchHit(obj, score)
+        }
+        suspend fun search(query: String) {
+            currentCoroutineContext().ensureActive()
+            if (!queries.add(query)) return
+            val data = requestJson("$base/search?$query") ?: return
+            currentCoroutineContext().ensureActive()
+            val results = runCatching { JSONArray(data) }.getOrNull() ?: return
+            for (i in 0 until results.length().coerceAtMost(50)) results.optJSONObject(i)?.let(::collect)
+        }
+        fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
+        val primaryTitle = titles.last()
+        // Structured search returns all timed variants, including Word Synced.
+        // Let an unambiguous result finish here instead of waiting for unrelated HTTP calls.
+        for (title in titles.take(3)) {
+            val query = "track_name=${enc(title)}"
+            if (queryArtist.isNotBlank()) {
+                search("$query&artist_name=${enc(queryArtist)}")
+                best(confidentOnly = true)?.let { return localized(it) }
+            }
+            if (artist.isNotBlank() && !artist.equals(queryArtist, ignoreCase = true)) {
+                search("$query&artist_name=${enc(artist)}")
+                best(confidentOnly = true)?.let { return localized(it) }
+            }
+        }
+        if (queryArtist.isNotBlank() && request.duration > 0) {
+            currentCoroutineContext().ensureActive()
+            val duration = (request.duration / 1000.0).roundToLong()
+            val uri = "$base/get?track_name=${enc(primaryTitle)}&artist_name=${enc(queryArtist)}&duration=$duration"
+            requestJson(uri)?.let { runCatching { JSONObject(it) }.getOrNull()?.let(::collect) }
+            currentCoroutineContext().ensureActive()
+            best(confidentOnly = true)?.let { return localized(it) }
+        }
+        search("track_name=${enc(primaryTitle)}")
+        best(confidentOnly = true)?.let { return localized(it) }
+
+        currentCoroutineContext().ensureActive()
+        catalogTitle = catalogJapaneseTitle(input)
+        if (catalogTitle.isNotBlank()) {
+            request = input.copy(alternateTitle = catalogTitle)
+            // Rescore earlier candidates with the verified Japanese alternate title.
+            val previous = hits.values.map { it.data }
+            hits.clear()
+            previous.forEach(::collect)
+            if (queryArtist.isNotBlank()) search("track_name=${enc(catalogTitle)}&artist_name=${enc(queryArtist)}")
+            best(confidentOnly = true)?.let { return localized(it) }
+        }
+        if (best() == null) {
+            val album = normalizedAlbum(request.album, artist)
+            if (request.appleMusic && !hasJapaneseTitle(primaryTitle) && queryArtist.isNotBlank()) {
+                for (roman in romanTitleQueries(primaryTitle)) {
+                    search("q=" + enc("$roman $queryArtist"))
+                    if (best() != null) return localized(best())
+                }
+                if (!hasSync()) romanToKana(primaryTitle)?.let {
+                    search("track_name=" + enc(it) + "&artist_name=" + enc(queryArtist))
+                    best(confidentOnly = true)?.let { return localized(it) }
+                }
+            }
+            val signature = listOf(primaryTitle, queryArtist).filter(String::isNotBlank).joinToString(" ")
+            if (queryArtist.isNotBlank()) {
+                val stems = (separatedTitleParts(primaryTitle) +
+                    TitleStemSeparator.split(primaryTitle).firstOrNull().orEmpty() +
+                    NameWord.findAll(primaryTitle).take(2).joinToString(" ") { it.value })
+                    .map(String::trim).filter { it.length >= 5 && it != primaryTitle }
+                    .distinct().take(2)
+                for (stem in stems) {
+                    search("track_name=" + enc(stem) + "&artist_name=" + enc(queryArtist))
+                    best(confidentOnly = true)?.let { return localized(it) }
+                }
+            }
+            search("q=${enc(signature)}")
+            if (best() == null && queryArtist.isNotBlank() && album.isNotBlank()) {
+                search("artist_name=${enc(queryArtist)}&album_name=${enc(album)}")
+            }
+        }
+        return localized(best())
+    }
+
+    private fun requestJson(urlString: String, timeoutMs: Int = TimeoutMs): String? = runCatching {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = TimeoutMs
-            readTimeout = TimeoutMs
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
             setRequestProperty("User-Agent", "IslandExpressive/1.2 (https://github.com/Bulud-AS/island-expressive)")
             setRequestProperty("Accept", "application/json")
         }

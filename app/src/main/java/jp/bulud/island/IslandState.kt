@@ -9,6 +9,10 @@ import kotlinx.coroutines.channels.BufferOverflow
 data class IslandState(
     val title: String = "",
     val localizedTrackTitle: String = "",
+    val lyricAlternateTitle: String = "",
+    val appleCatalogId: String? = null,
+    val lyricClock: LyricClock? = null,
+    val albumTitle: String = "",
     val artist: String = "",
     val composer: String = "",
     val playing: Boolean = false,

@@ -12,3 +12,6 @@ To use a modified library, replace the corresponding dependency in Island's app/
 
 The Bluetooth artwork is adapted from the Wireless Earbuds, Over-Ear Headphones, and Bookshelf Speaker models by [vinish.dev](https://vinish.dev/free-3d-models/headphones-and-speakers) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The charging case and detached grille were removed, selected materials were recolored, and the models were rendered to WebP turntables. The APK includes the same credits.
 
+## SnakeYAML
+
+The lyrics parser uses the unmodified Apache-2.0 licensed SnakeYAML 2.5 dependency (`org.yaml:snakeyaml:2.5`). The corresponding upstream sources are in [snakeyaml-2.5-sources.zip](snakeyaml-2.5-sources.zip), downloaded from [Maven Central](https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.5/snakeyaml-2.5-sources.jar). A copy of its license is included in the APK.

@@ -97,7 +97,10 @@ class MainActivity : ComponentActivity() {
         } else IslandBus.update { it.copy(message = IslandLanguage.text(this, R.string.audio_permission_needed)) }
         pendingAudio = null
     }
-    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionsVersion++ }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        permissionsVersion++
+        if (allowed) ReleaseUpdates.schedule(this)
+    }
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         permissionsVersion++
         if (allowed) IslandService.current?.onBluetoothPermissionGranted()
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
         NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
         LyricsPreferences.bind(this)
+        IslandPanelPreferences.bind(this)
         if (!IslandBus.state.value.overlay) StatusBarControl.restore(this)
         enableEdgeToEdge()
         setContent { App() }
@@ -131,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ReleaseUpdates.schedule(this)
         permissionsVersion++
         IslandService.current?.onHostActivityTransition()
         IslandBus.foreground(packageName)
@@ -520,6 +525,21 @@ class MainActivity : ComponentActivity() {
                                     index = 0,
                                     count = 1,
                                 )
+                                var releaseNotifications by remember { mutableStateOf(ReleaseUpdates.isEnabled(this@MainActivity)) }
+                                SegmentedSwitchItem(
+                                    title = stringResource(R.string.release_update_notifications),
+                                    description = stringResource(R.string.release_update_notifications_description),
+                                    checked = releaseNotifications,
+                                    onCheckedChange = { enabled ->
+                                        releaseNotifications = enabled
+                                        ReleaseUpdates.setEnabled(this@MainActivity, enabled)
+                                        if (enabled && Build.VERSION.SDK_INT >= 33 &&
+                                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                        ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    },
+                                    index = 0,
+                                    count = 1,
+                                )
                                 PerformanceModeSettingsPanel()
                             } else DesignTab(
                                 state = state,
@@ -552,6 +572,7 @@ class MainActivity : ComponentActivity() {
                                 onHorizontalChange = { horizontal = it; position() },
                                 onResetGeometry = {
                                     top = 8f; width = 208f; height = 48f; expandedHeight = 226f; horizontal = 0f
+                                    IslandPanelPreferences.setRoundness(prefs, DefaultIslandRoundness)
                                     position()
                                 },
                                 onPaymentPreview = {
@@ -973,6 +994,29 @@ private fun DesignTab(
         }
         DesignCategory.Music -> {
             AlbumFrameSettingsPanel(state = state, prefs = prefs, reduced = LocalReducedMotion.current)
+            val panels by IslandPanelPreferences.musicPanels.collectAsState()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader(stringResource(R.string.music_accessory_settings))
+                Text(stringResource(R.string.music_accessory_settings_description), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MusicAccessory.entries.forEach { panel ->
+                    val label = when (panel) {
+                        MusicAccessory.Output -> R.string.volume_output
+                        MusicAccessory.Queue -> R.string.playback_queue
+                    }
+                    ExpressiveToggleTile(
+                        title = stringResource(label),
+                        checked = panel in panels,
+                        onCheckedChange = { IslandPanelPreferences.setPanel(prefs, panel, it) },
+                        icon = when (panel) {
+                            MusicAccessory.Output -> Symbols.Bluetooth
+                            MusicAccessory.Queue -> Symbols.LibraryMusic
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        activeShape = MaterialShapes.Cookie6Sided.toShape(),
+                    )
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(stringResource(R.string.spectrum))
                 SpectrumSettingsPanel(prefs)
@@ -1030,7 +1074,8 @@ private fun DesignTab(
         DesignCategory.Geometry, DesignCategory.Motion -> Unit
     }
     if (category == DesignCategory.Geometry) {
-        SettingsGeometryPreview(top, width, height, horizontal, expandedHeight)
+        val roundness by IslandPanelPreferences.roundness.collectAsState()
+        SettingsGeometryPreview(top, width, height, horizontal, expandedHeight, roundness)
         PunchHoleSettings(prefs, state.overlay)
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1047,11 +1092,15 @@ private fun DesignTab(
                 },
             )
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 5)
-                SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 5)
-                SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 5)
-                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 158f..340f, onExpandedHeightChange, 3, 5)
-                SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 5)
+                SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 6)
+                SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 6)
+                SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 6)
+                SegmentedSliderItem(stringResource(R.string.expanded_height), expandedHeight, 158f..340f, onExpandedHeightChange, 3, 6)
+                SegmentedSliderItem(stringResource(R.string.horizontal_without_cutout), horizontal, -60f..60f, onHorizontalChange, 4, 6)
+                SegmentedSliderItem(
+                    stringResource(R.string.island_roundness), roundness, IslandRoundnessRange,
+                    { IslandPanelPreferences.setRoundness(prefs, it) }, 5, 6, valueLabel = "${roundness.toInt()}%",
+                )
             }
         }
         return

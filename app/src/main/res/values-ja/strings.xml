@@ -302,7 +302,8 @@
     <string name="change_audio_output">出力先を切り替え</string>
     <string name="loading_audio_devices">オーディオ機器を取得中…</string>
     <string name="open_system_audio_output">システムの音声出力を開く</string>
-    <string name="audio_output_connected">接続済み・タップで切り替え</string>
+    <string name="audio_output_connected">接続済み</string>
+    <string name="playback_queue">再生キュー</string>
     <string name="audio_output_paired">ペアリング済み・タップで接続</string>
     <string name="selected">選択中</string>
     <string name="switch_output">切り替え</string>
@@ -615,4 +616,12 @@
     <string name="nav_unit_stop_one">駅</string>
     <string name="nav_unit_stop_many">駅</string>
     <string name="show_lyrics">歌詞を表示（LRCLIB）</string>
+    <string name="island_roundness">Islandの角丸</string>
+    <string name="music_accessory_settings">スペクトラムを押したとき</string>
+    <string name="music_accessory_settings_description">音楽Islandの下に表示する項目を選べます。</string>
+    <string name="music_accessories_unavailable">この曲で表示できる項目はありません。</string>
+    <string name="release_update_notifications">アップデート通知</string>
+    <string name="release_update_notifications_description">新しい正式版の公開を通知します。Androidで通知を許可してください。</string>
+    <string name="release_update_available">Island Expressiveの新しいバージョン</string>
+    <string name="release_update_open">%1$s が公開されました。タップしてリリースページを開く</string>
 </resources>
