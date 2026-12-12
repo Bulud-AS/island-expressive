@@ -24,6 +24,8 @@ internal enum class IslandMotionSlot(
 ) {
     IslandOpen("island_open", R.string.motion_slot_open, IslandMotionPreset.Standard),
     IslandClose("island_close", R.string.motion_slot_close, IslandMotionPreset.Standard),
+    OpenHeight("open_height", R.string.open_height, IslandMotionPreset.Standard),
+    CloseHeight("close_height", R.string.close_height, IslandMotionPreset.Standard),
     ActivityTransition("activity_transition", R.string.motion_slot_transition, IslandMotionPreset.SpringExpressive),
     ControlsAndShapes("controls_shapes", R.string.motion_slot_controls, IslandMotionPreset.SpringExpressive);
 
@@ -338,6 +340,9 @@ internal fun evaluateSpringResponse(progress: Float, dampingRatio: Float, stiffn
 }
 
 internal data class IslandMotionOptions(
+    val dropIn: Boolean = false,
+    val perspective: Boolean = false,
+    val separateHeight: Boolean = false,
     val slots: Map<IslandMotionSlot, MotionCurveConfig> = emptyMap(),
 ) {
     fun configFor(slot: IslandMotionSlot): MotionCurveConfig =
@@ -347,10 +352,13 @@ internal data class IslandMotionOptions(
         configFor(slot) != slot.defaultConfig()
 
     val hasAnyOverride: Boolean
-        get() = IslandMotionSlot.entries.any { isSlotCustomized(it) }
+        get() = dropIn || perspective || separateHeight || IslandMotionSlot.entries.any { isSlotCustomized(it) }
 
     companion object {
         fun from(prefs: SharedPreferences): IslandMotionOptions = IslandMotionOptions(
+            dropIn = prefs.getBoolean("island_motion_drop_in", false),
+            perspective = prefs.getBoolean("island_motion_perspective", false),
+            separateHeight = prefs.getBoolean("island_motion_separate_height", false),
             slots = IslandMotionSlot.entries.associateWith { slot ->
                 MotionCurveConfig.parse(prefs.getString(slot.prefKey, null), slot)
             }
@@ -402,6 +410,9 @@ internal object IslandMotionPreferences {
 
     fun resetDefaults(shared: SharedPreferences) {
         shared.edit().apply {
+            remove("island_motion_drop_in")
+            remove("island_motion_perspective")
+            remove("island_motion_separate_height")
             for (slot in IslandMotionSlot.entries) {
                 remove(slot.prefKey)
             }

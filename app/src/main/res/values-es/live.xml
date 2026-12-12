@@ -1,0 +1,42 @@
+<resources>
+  <string name="live_island">Island en vivo</string>
+  <string-array name="live_ui">
+    <item>Progreso, avisos y accesos directos</item>
+    <item>Prioridad de visualización</item>
+    <item>Excluir apps de avisos en vivo</item>
+    <item>Accesos directos</item>
+    <item>Avisar al llegar al 20% de batería en auriculares</item>
+    <item>Volver</item>
+    <item>Toca para apagar</item>
+    <item>Acción no disponible</item>
+    <item>Se necesita acceso a notificaciones. El análisis de texto puede fallar. Desliza la isla compacta para cambiar de actividad.</item>
+    <item>La isla queda visible al elegir apps.</item>
+    <item>La linterna requiere permiso de cámara.</item>
+    <item>Subir</item>
+    <item>Bajar</item>
+  </string-array>
+  <string-array name="live_labels">
+    <item>Transferencias</item>
+    <item>Entregas</item>
+    <item>Deportes</item>
+    <item>Grabación de audio</item>
+    <item>Tiempo</item>
+    <item>Compartir Internet</item>
+    <item>Grabación de pantalla</item>
+    <item>Finanzas (sin detalles)</item>
+    <item>Linterna</item>
+    <item>Acceso directo</item>
+  </string-array>
+  <string-array name="live_short">
+    <item>Datos</item>
+    <item>Envío</item>
+    <item>Goles</item>
+    <item>REC</item>
+    <item>Clima</item>
+    <item>Wi-Fi</item>
+    <item>REC</item>
+    <item>Banco</item>
+    <item>Luz</item>
+    <item>Apps</item>
+  </string-array>
+</resources>

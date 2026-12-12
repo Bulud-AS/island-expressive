@@ -270,15 +270,16 @@ class IslandService : Service() {
         update { null }
     }
 
+    private val liveTools by lazy { LiveTools(this) }
     override fun onCreate() {
         super.onCreate()
+        liveTools.start()
         current = this
         SpectrumPreferences.bind(this)
         AlbumFramePreferences.bind(this)
         PaymentBackgroundPreferences.bind(this)
         FontStylePreferences.bind(this)
         IslandMotionPreferences.bind(this)
-        NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
         LyricsPreferences.bind(this)
         LyricsRepository.bind(this)
@@ -497,7 +498,7 @@ class IslandService : Service() {
         if (projection != null) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val builder = Notification.Builder(this, "island").setSmallIcon(jp.bulud.island.R.drawable.ic_island)
+        val builder = Notification.Builder(this, "island").setSmallIcon(jp.bulud.island.R.drawable.ic_notification_island)
             .setContentTitle("Island Expressive")
             .setContentText(if (suspended) localizedText(R.string.paused_for_paypay) else localizedText(R.string.showing_music_tap_settings))
             .setContentIntent(open).setOngoing(true)
@@ -605,7 +606,7 @@ class IslandService : Service() {
             statusBar.sync(false)
             return
         }
-        val prepared = if (state.call != null && !callScreenReady) state.copy(call = null) else state
+        val prepared = if (!callScreenReady) state.copy(call = null, live = emptyList(), tools = emptyList()) else state
         val display = prepared.forDisplay()
         val displayState = if (display.nfc != null || display.call?.phase == CallPhase.Ringing) {
             display.copy(bluetoothNotice = null)
@@ -663,7 +664,7 @@ class IslandService : Service() {
     internal fun syncStatusBarForOverlay() {
         val state = IslandBus.state.value
         if (!DisplayPolicy.enabled(state) || (hideOnLockScreen && !callScreenReady)) return
-        val prepared = if (state.call != null && !callScreenReady) state.copy(call = null) else state
+        val prepared = if (!callScreenReady) state.copy(call = null, live = emptyList(), tools = emptyList()) else state
         val display = prepared.forDisplay()
         val displayState = if (display.nfc != null || display.call?.phase == CallPhase.Ringing) {
             display.copy(bluetoothNotice = null)
@@ -1228,7 +1229,7 @@ class IslandService : Service() {
         stopCapture(); releasePlayer(); IslandBus.update { it.copy(local = false) }
         val sessionGen = synchronized(captureLock) { ++captureGeneration }
         // The mediaProjection FGS type must be active before obtaining the projection.
-        val notification = Notification.Builder(this, "island").setSmallIcon(R.drawable.ic_island).setContentTitle(localizedText(R.string.analyzing_audio)).setContentText(localizedText(R.string.audio_is_processed_locally)).setOngoing(true).build()
+        val notification = Notification.Builder(this, "island").setSmallIcon(R.drawable.ic_notification_island).setContentTitle(localizedText(R.string.analyzing_audio)).setContentText(localizedText(R.string.audio_is_processed_locally)).setOngoing(true).build()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         startForeground(1, notification, type)
         val pm = getSystemService(MediaProjectionManager::class.java)
@@ -1453,6 +1454,7 @@ class IslandService : Service() {
         writer.println("syncedLyricCues=${lyricState.lyrics?.lines?.size ?: 0} wordSynced=${lyricState.lyrics?.hasWordTiming() == true} lyricLoadMs=${lyricState.loadMs ?: -1L} lyricSource=${lyricState.source} lyricMode=${LyricsPreferences.mode.value.key}")
     }
     override fun onDestroy() {
+        liveTools.stop()
         if (AccessibilityControl.isSuspendedForPayPay(this)) {
             if (!DisplayPolicy.paymentForeground(IslandBus.state.value.foregroundPackage)) {
                 AccessibilityControl.resumeAfterPayPay(this)

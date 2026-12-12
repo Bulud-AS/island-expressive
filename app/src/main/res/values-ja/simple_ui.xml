@@ -1,0 +1,3 @@
+<resources>
+    <string name="simple_dimension">%1$sは %2$d dp</string>
+</resources>

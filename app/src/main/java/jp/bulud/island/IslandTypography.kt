@@ -471,7 +471,7 @@ internal object ClockExpressiveFonts {
     private fun primaryConfigForSlot(slot: IslandFontSlot, options: FontStyleOptions): SlotFontConfig {
         val local = options.configFor(slot)
         return if (options.activeLanguage != FontLanguageScope.English &&
-            options.alphanumericPriority == AlphanumericPriority.English
+            options.priorityFor(slot) == AlphanumericPriority.English
         ) {
             options.configFor(slot, FontLanguageScope.English)
         } else {
@@ -481,7 +481,7 @@ internal object ClockExpressiveFonts {
 
     private fun fallbackSourceForSlot(slot: IslandFontSlot, options: FontStyleOptions): IslandFontSource? {
         if (options.activeLanguage == FontLanguageScope.English ||
-            options.alphanumericPriority != AlphanumericPriority.English
+            options.priorityFor(slot) != AlphanumericPriority.English
         ) return null
         val local = options.configFor(slot)
         val english = options.configFor(slot, FontLanguageScope.English)
@@ -577,7 +577,7 @@ internal object NavigationExpressiveFonts {
 
     fun flightEndpoint(emphasis: Float, options: FontStyleOptions): FontFamily {
         val useEnglish = options.activeLanguage != FontLanguageScope.English &&
-            options.alphanumericPriority == AlphanumericPriority.English
+            options.priorityFor(IslandFontSlot.NavFlight) == AlphanumericPriority.English
         val config = if (useEnglish) {
             options.configFor(IslandFontSlot.NavFlight, FontLanguageScope.English)
         } else {

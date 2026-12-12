@@ -17,7 +17,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="jp.ne.paypay.android.app" />
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.google.android.apps.maps" />
@@ -27,7 +34,7 @@
         <package android:name="com.navitime.local.carnavitime" />
     </queries>
     <application android:theme="@style/AppTheme" android:label="Island Expressive" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/island_locales">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:configChanges="locale|layoutDirection" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
         <service android:name=".IslandService" android:exported="false" android:foregroundServiceType="specialUse|mediaPlayback|mediaProjection">

@@ -140,13 +140,13 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilledTonalButton(
+                        SettingsPress(PressKind.FilledTonalButton,
                             onClick = { LocalAdb.disconnectBridge(context) },
                             shapes = ButtonDefaults.shapes(),
                             enabled = !state.busy,
                             modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                         ) { Text(stringResource(R.string.disconnect_temporarily)) }
-                        OutlinedButton(
+                        SettingsPress(PressKind.OutlinedButton,
                             onClick = { confirmUnlink = true },
                             shapes = ButtonDefaults.shapes(),
                             enabled = !state.busy,
@@ -161,7 +161,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(
+                    SettingsPress(PressKind.Button,
                         onClick = {
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -200,7 +200,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                         )
                     }
                     val targetPort = pairingPort.toIntOrNull() ?: state.pairingPort
-                    FilledTonalButton(
+                    SettingsPress(PressKind.FilledTonalButton,
                         onClick = {
                             val entered = pairingCode
                             pairingCode = ""
@@ -221,14 +221,14 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                     val connectInteraction = remember { MutableInteractionSource() }
                     val settingsInteraction = remember { MutableInteractionSource() }
                     ButtonGroup(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        SettingsPress(PressKind.Button,
                             onClick = { LocalAdb.connect(context, connectionPort.toIntOrNull()) },
                             shapes = ButtonDefaults.shapes(),
                             enabled = !state.busy && (connectionPort.isEmpty() || connectionPort.toIntOrNull() in 1..65535),
                             interactionSource = connectInteraction,
                             modifier = Modifier.weight(1f).animateWidth(connectInteraction).heightIn(min = 48.dp),
                         ) { Text(stringResource(R.string.start_connection)) }
-                        FilledTonalButton(
+                        SettingsPress(PressKind.FilledTonalButton,
                             onClick = { AdbSettings.open(context) },
                             shapes = ButtonDefaults.shapes(),
                             interactionSource = settingsInteraction,
@@ -248,7 +248,7 @@ internal fun LocalAdbPanel(duringOnboarding: Boolean = false) {
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            OutlinedButton(
+                            SettingsPress(PressKind.OutlinedButton,
                                 onClick = { confirmUnlink = true },
                                 shapes = ButtonDefaults.shapes(),
                                 enabled = !state.busy,

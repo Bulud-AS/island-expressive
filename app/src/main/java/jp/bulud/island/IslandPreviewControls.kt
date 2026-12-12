@@ -31,7 +31,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(15.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SettingsHeading(stringResource(R.string.compact_display), Modifier.padding(bottom = 5.dp))
             SegmentedSwitchItem(stringResource(R.string.music), "", current.music != null, { enabled ->
                 show(current.copy(music = if (enabled) IslandPreview.Music() else null))
@@ -65,7 +65,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                         routes.forEach { (variant, label) ->
                             val selected = variant == map.demoVariant ||
                                 (variant == 3 && map.demoVariant in listOf(3, 5, 8, 9)) || (variant == 1 && map.demoVariant == 6)
-                            FilterChip(
+                            SettingsChip(
                                 selected = selected,
                                 onClick = { selectVariant(variant) },
                                 label = { Text(label) },
@@ -83,7 +83,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 roadSigns.forEach { (roadVariant, label) ->
-                                    FilterChip(
+                                    SettingsChip(
                                         selected = map.demoVariant == roadVariant,
                                         onClick = { selectVariant(roadVariant) },
                                         label = { Text(label) },
@@ -101,7 +101,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
+                        SettingsPress(PressKind.FilledTonalButton,
                             onClick = {
                                 val baseSim = sim?.takeIf { it.variant == map.demoVariant }
                                     ?: NavigationSimulation(variant = map.demoVariant, running = false, progress = 0f)
@@ -116,7 +116,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
                                 else stringResource(R.string.start_route_simulation),
                             )
                         }
-                        OutlinedButton(
+                        SettingsPress(PressKind.OutlinedButton,
                             onClick = {
                                 val nextSim = sim?.takeIf { it.variant == map.demoVariant }?.stepNext()
                                     ?: NavigationSimulation(variant = map.demoVariant, running = false, progress = 0f)
@@ -132,7 +132,7 @@ internal fun IslandPreviewControls(active: IslandPreview?, onPreview: (IslandPre
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SettingsHeading(stringResource(R.string.clock_and_call), Modifier.padding(bottom = 5.dp))
             ClockKind.entries.forEachIndexed { index, kind ->
                 SegmentedSwitchItem(stringResource(kind.labelRes), "", current.clocks.any { it.kind == kind }, { enabled ->

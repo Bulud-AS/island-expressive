@@ -251,6 +251,7 @@ class MusicListener : NotificationListenerService() {
     private val clockNotifications = mutableMapOf<String, ClockActivity>()
     private val recentWalletPurchases = linkedMapOf<String, Long>()
     private val destroyed = mutableSetOf<MediaSession.Token>()
+    private val liveFeed by lazy { LiveFeed(this) }
     private var connected = false
     private var nextId = 0L
     private var selectedId: Long? = null
@@ -347,6 +348,7 @@ class MusicListener : NotificationListenerService() {
         sessions.addOnActiveSessionsChangedListener(sessionListener, ComponentName(this, javaClass), handler)
         runCatching {
             val notifications = activeNotifications.orEmpty()
+            liveFeed.start(notifications)
             calls.initialize(notifications)
             notifications.forEach {
                 readToken(it)?.let { token -> notificationTokens[it.key] = token }
@@ -417,6 +419,7 @@ class MusicListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (!connected || sbn == null) return
+        liveFeed.post(sbn)
         if (sbn.packageName == WalletPurchase.PACKAGE) {
             if (sbn.notification.channelId == WalletPurchase.CHANNEL) {
                 handler.post { if (connected) inspectWalletPurchase(sbn) }
@@ -447,6 +450,7 @@ class MusicListener : NotificationListenerService() {
     }
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         if (sbn == null) return
+        liveFeed.remove(sbn.key)
         handler.post {
             if (connected) calls.remove(sbn.key, reason == REASON_APP_CANCEL || reason == REASON_APP_CANCEL_ALL)
             if (sbn.key == activeNavKey) clearNavigationIfLive()
@@ -551,6 +555,7 @@ class MusicListener : NotificationListenerService() {
         ) }
     }
     private fun disconnect() {
+        liveFeed.stop()
         connected = false; if (instance === this) instance = null; handler.removeCallbacksAndMessages(null)
         statusMutable.value = NotificationListenerStatus(
             permissionGranted = hasAccess(this),

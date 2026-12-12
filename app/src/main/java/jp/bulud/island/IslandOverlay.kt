@@ -389,6 +389,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private val chargingGeometryMotion = MotionScheme.expressive().fastSpatialSpec<Geometry>()
     private val motionScope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
     private var motionJob: Job? = null
+    private var swipeJob: Job? = null
+    private var swipeOffset by mutableFloatStateOf(0f)
     private var chargingVisibilityJob: Job? = null
     private var chargingVisibility by mutableFloatStateOf(1f)
     private var pendingChargeDismissal: IslandState? = null
@@ -399,6 +401,9 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     @Suppress("DEPRECATION")
     private fun screenHeight() = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height() else wm.defaultDisplay.height
     private var screenWidthPx = screenWidth()
+    private var screenHeightPx = screenHeight()
+    private var landscape = screenWidthPx > screenHeightPx
+    private var bottomInsetPx = 0
     private val screenLocation = IntArray(2)
     private var rootScreenLeft by mutableIntStateOf(0)
     private var placementScreenLeft = Int.MIN_VALUE
@@ -567,11 +572,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private var drawnHeight by mutableFloatStateOf(0f)
     private var morph by mutableFloatStateOf(0f)
     private var drawnCenter by mutableFloatStateOf(0f)
+    private var screenCorner by mutableStateOf(wm.topRadiusPx())
     private var systemCutout by mutableStateOf(
         if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.windowInsets.displayCutout
             ?.boundingRectTop?.takeUnless { it.isEmpty } else null,
     )
-    private val cutout get() = resolvePunchHole(prefs, systemCutout, screenWidthPx, density)
+    private val cutout get() = if (landscape) systemCutout else resolvePunchHole(prefs, systemCutout, screenWidthPx, density)
     private var measuredDrawHz = 0f
     private var drawCount = 0
     private var lastDrawRate = android.os.SystemClock.elapsedRealtime()
@@ -587,6 +593,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT).apply {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        // Both windows use absolute screen coordinates, including while the status bar moves.
+        if (Build.VERSION.SDK_INT >= 30 && windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            setFitInsetsTypes(0)
+        }
         title = "Island Expressive"
         windowAnimations = 0
         if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY && Build.VERSION.SDK_INT >= 31) {
@@ -642,6 +652,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
         }
         view.setOnApplyWindowInsetsListener { _, insets ->
+            screenCorner = wm.topRadiusPx()
             val actual = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.windowInsets.displayCutout else insets.displayCutout
             val topCutout = actual?.boundingRectTop?.takeUnless { it.isEmpty }
             if (systemCutout != topCutout) {
@@ -717,11 +728,58 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         } else if (gestureDownTime < 0 || event.downTime != gestureDownTime) return false
         if (compactGesture) {
             compactDetector.onTouchEvent(event)
-            if (event.actionMasked == MotionEvent.ACTION_UP && event.rawY - downY > px(24f)) expandFromCompact(downX, downY, "drag")
+            if (event.actionMasked == MotionEvent.ACTION_UP && !expanded) {
+                val dx = event.rawX - downX
+                val dy = event.rawY - downY
+                val active = state.activeFeatures()
+                val list = active.regular
+                if (kotlin.math.abs(dx) > maxOf(px(32f).toFloat(), kotlin.math.abs(dy) * 1.5f)) {
+                    if (!active.charging && list.size > 1 && state.call?.phase != CallPhase.Ringing) {
+                        swipeFeature(list, if (dx < 0) 1 else -1)
+                    }
+                } else if (dy > px(24f)) expandFromCompact(downX, downY, "drag")
+            }
         } else forwardInput(event)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) gestureDownTime = -1
         return true
     }
+    private fun resetSwipe() {
+        swipeJob?.cancel()
+        swipeJob = null
+        swipeOffset = 0f
+    }
+
+    private fun swipeFeature(list: List<IslandFeature>, step: Int) {
+        val previous = primary() ?: return
+        val next = list[(list.indexOf(previous) + list.size + step) % list.size]
+        fun switch() {
+            selectedFeatures = SelectedFeatures(next, previous)
+            clearCallPromotion()
+            animateSize(targetWidth(), targetHeight(), drawnWidth, drawnHeight, opening = false)
+            IslandService.current?.syncStatusBarForOverlay()
+        }
+        resetSwipe()
+        if (prefs.getBoolean("reduce", false) || !ValueAnimator.areAnimatorsEnabled()) {
+            switch()
+            return
+        }
+        swipeJob = motionScope.launch {
+            animate(0f, -step.toFloat(), animationSpec = tween(80, easing = FastOutLinearInEasing)) { value, _ ->
+                swipeOffset = value
+            }
+            if (!shown || expanded || primary() != previous || next !in state.activeFeatures().regular ||
+                state.call?.phase == CallPhase.Ringing) {
+                swipeOffset = 0f
+                return@launch
+            }
+            switch()
+            swipeOffset = step.toFloat()
+            animate(swipeOffset, 0f, animationSpec = tween(175, easing = LinearOutSlowInEasing)) { value, _ ->
+                swipeOffset = value
+            }
+        }
+    }
+
     internal fun cancelInputGesture() {
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
@@ -769,6 +827,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             iconOnly, companionAlbumSize() + companionSpectrumWidth() +
                 2f * CompactCompanionPaddingDp + CompactCompanionContentGapDp,
         )
+        if (feature == IslandFeature.Live) return iconOnly
         val readingWidth = when (feature) {
             IslandFeature.Navigation -> {
                 val nav = state.navigation
@@ -830,6 +889,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val s = state
         val padding = if (feature == IslandFeature.Music || feature == null) musicEdgePadding(height) else compactEdgePadding(height)
         return when (feature) {
+            IslandFeature.Live -> (18f + padding) to (52f + padding)
             IslandFeature.Charging -> {
                 val charge = s.chargingBanner
                 val reading = charge?.text(s.batteryLevel, power = charge.showWatts && charge.watts != null).orEmpty()
@@ -960,7 +1020,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private fun chargingIconSizeDp(height: Float) = (height * 0.55f).coerceIn(12f, 28f)
 
     private fun preferredCenterDp(screen: Float) = cutout?.exactCenterX()?.div(density)
-        ?: (screen / 2f + prefs.getFloat("horizontal", 0f))
+        ?: (screen / 2f + if (landscape) 0f else prefs.getFloat("horizontal", 0f))
     private fun musicCompactContentSize(height: Float) = height - height / 3f
 
     private fun baseCompactWidthDp(): Float =
@@ -985,7 +1045,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     private fun expandedFrame(): CompactFrame {
         val screen = screenWidth() / density
         val center = cutout?.exactCenterX()?.div(density) ?: screen / 2f
-        return centeredIslandFrame(screen, 12f, center, screen - 24f, 0f, 0f)
+        val width = if (landscape) min(420f, screen - 24f) else screen - 24f
+        return centeredIslandFrame(screen, 12f, center, width, 0f, 0f)
     }
     private fun expandedWidthDp(): Float = expandedFrame().width
     private fun compactHeightDp(): Float = prefs.getFloat("height", DefaultIslandHeightDp).coerceIn(16f, 80f)
@@ -1005,8 +1066,17 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         return maxOf(statusHeight, cameraDepthDp())
     }
     private fun expandedHeightDp(feature: IslandFeature? = primary()): Float {
+        val full = fullPanelHeightDp(feature)
+        if (!landscape) return full
+        val stacked = if (stackedCompanion() != null) stackedOffsetPx() else 0
+        val available = screenHeightPx - baseWindowTopPx() - stacked - bottomInsetPx - px(8f)
+        return min(full, max(48f, available / density))
+    }
+
+    private fun fullPanelHeightDp(feature: IslandFeature?): Float {
         val stacked = stackedCompanion() != null
         val base = musicPanelHeightDp()
+        if (feature == IslandFeature.Live) return 202f
         if (feature == IslandFeature.Navigation) {
             return max(base, 242f) + expandedReadoutInset(NavigationReadoutInsetDp, stacked) - NavigationReadoutInsetDp
         }
@@ -1052,7 +1122,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         return if (id > 0) context.resources.getDimensionPixelSize(id) else px(36f)
     }
     private fun baseWindowTopPx(): Int =
-        max(minWindowTopPx(), px(prefs.getFloat("top", DefaultIslandTopDp)))
+        max(minWindowTopPx(), px(if (landscape) 4f else prefs.getFloat("top", DefaultIslandTopDp)))
     private fun minWindowTopPx(): Int =
         if (windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) 0 else statusBarHeightPx()
     private fun desiredWindowTopPx(notice: NfcNotice? = state.nfc): Int {
@@ -1097,7 +1167,24 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     fun reposition() {
         config++; generation++
         motionJob?.cancel()
+        resetSwipe()
+        val wasLandscape = landscape
         screenWidthPx = screenWidth()
+        screenHeightPx = screenHeight()
+        landscape = screenWidthPx > screenHeightPx
+        if (wasLandscape != landscape) {
+            cancelInputGesture()
+            compactOpening = null
+            compactPairSides = null
+            systemCutout = null
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val insets = wm.currentWindowMetrics.windowInsets
+            systemCutout = insets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
+            bottomInsetPx = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
+        } else {
+            bottomInsetPx = view.rootWindowInsets?.stableInsetBottom ?: px(24f)
+        }
         val baseTop = baseWindowTopPx()
         val targetTop = desiredWindowTopPx(state.nfc)
         params.y = targetTop
@@ -1123,6 +1210,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
     ) {
         if (expanded == value) return
         if (value && state.chargingBanner != null) return
+        resetSwipe()
         compactOpening = opening
         expanded = value
         if (value) {
@@ -1162,7 +1250,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         } else {
             activeCurve.toSpatialSpec(baseDurationMs = duration)
         }
-        val topSpec: FiniteAnimationSpec<Float> = activeCurve.toSpatialSpec(baseDurationMs = duration)
+        val heightCurve = if (motionOptions.separateHeight && state.chargingBanner == null && (entering || expanded || morph > 0f)) {
+            motionOptions.configFor(if (opening) IslandMotionSlot.OpenHeight else IslandMotionSlot.CloseHeight)
+        } else null
+        val topSpec: FiniteAnimationSpec<Float> = (heightCurve ?: activeCurve).toSpatialSpec(baseDurationMs = duration)
         val start = from?.let {
             Geometry(it.bounds.width, it.bounds.height, it.expansion, it.bounds.center.x - screenW / 2f)
         }
@@ -1172,7 +1263,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         }
         val initialTop = drawnTop
         val baseNeededHeight = visualWindowHeight(max(height, oldHeight.roundToInt()))
-        val neededHeight = if (activeCurve.hasPossibleOvershoot()) {
+        val neededHeight = if (activeCurve.hasPossibleOvershoot() || heightCurve?.hasPossibleOvershoot() == true) {
             (baseNeededHeight * 1.18f).roundToInt()
         } else {
             baseNeededHeight
@@ -1201,13 +1292,22 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             if (prefs.getBoolean("reduce", false) || !ValueAnimator.areAnimatorsEnabled()) {
                 motion.snapTo(target)
             } else {
-                if (initialTop != 0f) launch {
-                    animate(initialTop, 0f, animationSpec = topSpec) { top, _ ->
-                        if (request == generation) drawnTop = top
+                kotlinx.coroutines.coroutineScope {
+                    if (initialTop != 0f) launch {
+                        animate(initialTop, 0f, animationSpec = topSpec) { top, _ ->
+                            if (request == generation) drawnTop = top
+                        }
                     }
-                }
-                motion.animateTo(target, spatialMotion) {
-                    if (request == generation) drawGeometry(value)
+                    if (heightCurve != null) launch {
+                        animate(drawnHeight, target.height, animationSpec = topSpec) { h, _ ->
+                            if (request == generation) drawnHeight = h.coerceAtLeast(1f)
+                        }
+                    }
+                    motion.animateTo(target, spatialMotion) {
+                        if (request == generation) {
+                            drawGeometry(if (heightCurve == null) value else value.copy(height = drawnHeight))
+                        }
+                    }
                 }
             }
             if (request == generation && attached) {
@@ -1280,7 +1380,24 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                     animateChargingVisibility(1f, 320)
                 }
             } else {
-                drawnWidth = min(height.toFloat(), width * 0.25f); drawnHeight = height.toFloat()
+                val camera = compactCutout()
+                if (IslandMotionPreferences.options.value.dropIn && !pendingCallExpansion &&
+                    !prefs.getBoolean("reduce", false) && ValueAnimator.areAnimatorsEnabled()
+                ) {
+                    drawnWidth = width.toFloat()
+                    drawnHeight = height.toFloat()
+                    drawnCenter = targetCenter()
+                    drawnTop = -drawnHeight
+                } else if (camera != null) {
+                    val diameter = entranceDiameter(camera.width(), camera.bottom - params.y, height, width)
+                    drawnWidth = diameter.toFloat()
+                    drawnHeight = drawnWidth
+                    drawnCenter = camera.exactCenterX() - screenWidthPx / 2f
+                    drawnTop = ((camera.bottom - params.y - diameter) / 2f).coerceAtLeast(0f)
+                } else {
+                    drawnWidth = min(height.toFloat(), width * 0.25f)
+                    drawnHeight = height.toFloat()
+                }
             }
             view.visibility = View.VISIBLE
             syncInputFrame(force = true); inputView.visibility = View.VISIBLE
@@ -1293,6 +1410,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         }
     }
     fun render(display: IslandState, visible: Boolean) {
+        if (swipeJob?.isActive == true && (!visible || display.call?.phase == CallPhase.Ringing ||
+            display.chargingBanner != null || display.nfc != null || display.bluetoothNotice != null)) resetSwipe()
         if (!visible && shown && state.nfc == null && state.bluetoothNotice == null &&
             primary() == IslandFeature.Charging && animateChargingMotion && chargingVisibility > 0f
         ) {
@@ -1327,7 +1446,12 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         updateContent(display)
         syncWindowFrameForNfc()
         setVisible(visible)
-        if (shown) inputView.visibility = if (blocksInput) View.GONE else View.VISIBLE
+        if (shown) {
+            if (!blocksInput && inputView.visibility != View.VISIBLE) {
+                syncInputFrame(force = true, width = targetWidth().toFloat(), height = targetHeight().toFloat(), center = targetCenter())
+            }
+            inputView.visibility = if (blocksInput) View.GONE else View.VISIBLE
+        }
     }
 
     private fun updateContent(display: IslandState) {
@@ -1352,6 +1476,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
         } else null
         val callNeighbor = placedCallNeighbor
+        if (state.priority != display.priority) preferredLive = null
         if (display.preview == null) preferredPreview = null
         if (display.preview?.music != null) previewAudioLevels = display.levels
         else if (previewAudioLevels !== IslandBus.zeroLevels) previewAudioLevels = IslandBus.zeroLevels
@@ -1439,7 +1564,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 return
             }
         }
-        if (expanded && primary() != IslandFeature.Call && (previousPrimary?.clock != null || previousPrimary == IslandFeature.Call) &&
+        if (expanded && primary() != IslandFeature.Call && (previousPrimary?.clock != null || previousPrimary == IslandFeature.Call || previousPrimary == IslandFeature.Live) &&
             previousPrimary !in nextFeatures.regular) {
             expand(false)
             return
@@ -2081,6 +2206,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val animSpectrumEnd = animateColorAsState(albumPalette?.spectrumEnd ?: baseColors.tertiary, colorSpec, label = "spectrumEnd")
         val albumFrame by AlbumFramePreferences.options.collectAsState()
         val roundness by IslandPanelPreferences.roundness.collectAsState()
+        val motionSettings by IslandMotionPreferences.options.collectAsState()
+        val perspectiveEnabled = motionSettings.perspective && !prefs.getBoolean("reduce", false)
         val fontOptions by FontStylePreferences.options.collectAsState()
         LaunchedEffect(fontOptions) {
             if (shown && !expanded) {
@@ -2118,6 +2245,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                                 onControl = { action -> controlCall(it, action) },
                             )
                         } ?: Unit
+                        detail == IslandFeature.Live -> LivePanel(state)
                         detail == IslandFeature.Navigation -> ExpandedNavigation(
                             nav = state.navigation,
                             colors = colors,
@@ -2140,11 +2268,16 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 // Always measure detail content from the top edge at its final width so expanding,
                 // collapsing, or toggling the music output switcher never shifts top controls across the camera cutout.
                 val musicDetail = detail == IslandFeature.Music || detail == null
-                val detailSizeModifier = if (musicDetail) {
+                val viewport = expandedHeightDp(detail)
+                val fullHeight = if (landscape) fullPanelHeightDp(detail) else viewport
+                val detailSizeModifier = if (fullHeight > viewport) {
+                    Modifier.size(width.dp, viewport.dp)
+                        .verticalScroll(rememberScrollState()).height(fullHeight.dp)
+                } else if (musicDetail) {
                     val minHeight = musicPanelHeightDp() + expandedReadoutInset(MusicReadoutInsetDp, stacked) - MusicReadoutInsetDp
                     Modifier.width(width.dp).heightIn(min = minHeight.dp)
                 } else {
-                    Modifier.size(width.dp, expandedHeightDp(detail).dp)
+                    Modifier.size(width.dp, viewport.dp)
                 }
                 Box(
                     Modifier.fillMaxSize()
@@ -2158,7 +2291,8 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             }
 
             val perfMode by PerformancePreferences.mode.collectAsState()
-            val auroraEnabled = remember(version, perfMode) {
+            val useCover = albumFrame.useCover(state.artwork != null, state.preview?.music != null)
+            val auroraEnabled = !useCover && remember(version, perfMode) {
                 perfMode.allowAurora && prefs.getBoolean("aurora_bg", false)
             }
             val baseExpandedPx = remember(version) { px(musicPanelHeightDp()).toFloat() }
@@ -2191,7 +2325,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 fun depthScale(): Float = 1f - (0.115f + 0.085f * depthRecess()) * depthTransit()
                 fun cornerRadius(size: Size): Float {
                     val compact = min(size.width, size.height) * 0.5f
-                    val detail = min(compact, min(size.width, baseExpandedPx) * 0.12f)
+                    val detail = min(compact, screenCorner ?: (min(size.width, baseExpandedPx) * 0.12f))
                     val amount = expansion()
                     return islandPanelRadius(size.width, size.height, lerpFloat(compact, detail, amount), roundness.atExpansion(amount))
                 }
@@ -2216,10 +2350,13 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                         val scale = 1f - (0.115f + 0.085f * depthRecess()) * tilt
                         scaleX = scale
                         scaleY = scale
-                        rotationX = -13f * tilt * (1f - 0.55f * depthRecess())
+                        val perspective = if (perspectiveEnabled && !animateSwap) {
+                            sin(PI * expansion().coerceIn(0f, 1f)).toFloat() * 12f
+                        } else 0f
+                        rotationX = -13f * tilt * (1f - 0.55f * depthRecess()) - perspective
                         // The projected pane stays inside the collision-free layout bounds.
                         cameraDistance = maxOf(size.width, size.height, 1f) * 2.2f
-                        shape = RoundedCornerShape(cornerRadius(size))
+                        shape = islandShape(cornerRadius(size), roundness.continuous)
                         clip = true
                     }.drawBehind {
                     val m = expansion()
@@ -2291,6 +2428,14 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                             }
                     }
                     }) {
+                        if (musicPanel && useCover && expandedInMotion) {
+                            val inset = expandedReadoutInset(MusicReadoutInsetDp, stackedCompanion() != null)
+                            Box(Modifier.matchParentSize().graphicsLayer {
+                                alpha = ((expansion() - .12f) / .78f).coerceIn(0f, 1f)
+                            }) {
+                                CoverBackground(state.artwork, state.preview?.music?.trackIndex, inset.dp, reduced, state.playing)
+                            }
+                        }
                         val motionBlur = if (!perfMode.allowBlur || blurEffects.isEmpty()) Modifier else Modifier.graphicsLayer {
                             val amount = when {
                                 !animateSwap -> 0f
@@ -2312,6 +2457,10 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                                     callArrival.value * (1f - .42f * callExit.value) * remote
                                 } else 1f
                                 depthScale() * callScale * handoffScale()
+                            }.graphicsLayer {
+                                val offset = swipeOffset
+                                translationX = offset * min(size.width * 0.36f, 44.dp.toPx())
+                                alpha = 1f - abs(offset)
                             }.then(motionBlur).then(
                                 if (panel == IslandFeature.Call && callPullsIntoCamera) {
                                     Modifier.cameraIslandExitContentFade(cameraExitTime, 0f)
@@ -2757,6 +2906,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 when (feature) {
+                    IslandFeature.Live -> LiveIcon(state, icon)
                     IslandFeature.Music -> {
                         Album(Modifier.size(companionAlbumSize().dp), colors, albumFrame.copy(scale = 1f), spinAngle)
                         if (showReading) Spectrum(
@@ -2845,6 +2995,11 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             return true
         }
         when (feature) {
+                IslandFeature.Live -> CompactEdgeSlots(
+                    Modifier.semantics { contentDescription = detailsLabel; onClick(detailsLabel, ::openDetails) },
+                    inset, contentPlacement = placement, screenLeft = screenLeft, motion = motion,
+                    leading = { LiveIcon(state, minOf(18f, height * 0.65f).dp) },
+                ) { LiveReading(state) }
                 IslandFeature.Charging -> CompactChargingBanner(state.chargingBanner ?: return, state.batteryLevel, height, inset, reduced, placement)
                 IslandFeature.Navigation -> {
                     val nav = state.navigation
@@ -3290,34 +3445,6 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             cutout = Color.Black,
         )
     }
-    @Composable
-    private fun DrivingDistanceReadouts(distances: DrivingDistances) {
-        val items = listOf(stringResource(R.string.until_next_instruction) to distances.next, stringResource(R.string.until_destination) to distances.destination)
-            .filter { (_, value) -> value.isNotBlank() }
-        if (items.isEmpty()) return
-        Column(
-            modifier = Modifier.widthIn(max = 170.dp).width(IntrinsicSize.Max),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            items.forEach { (label, value) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        label, modifier = Modifier.weight(1f),
-                        style = IslandTypography.labelSmallEmphasized, color = Color(0xFFBEC7D6),
-                    )
-                    Text(
-                        value, style = IslandTypography.titleSmallEmphasized.copy(fontFeatureSettings = "tnum"),
-                        color = Color.White, maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-
     @Composable private fun ExpandedNavigation(
         nav: NavigationState,
         colors: ColorScheme,
@@ -3352,7 +3479,7 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             label = "navSmoothProgress",
         )
 
-        ExpressiveExpandedNavigationContent(
+        BentoExpandedNavigationContent(
             nav = nav,
             smoothProgress = smoothProgress,
             waveAmp = waveAmp,
@@ -3363,7 +3490,6 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
             statusHeader = { ExpandedStatusHeader() },
             directionIcon = { maneuver, tint, mod -> NavigationDirectionIcon(maneuver, tint, mod) },
             modeGlyph = { mode, mod, ink, cutout -> TransportModeGlyph(mode, mod, ink, cutout) },
-            drivingDistances = { distances -> DrivingDistanceReadouts(distances) },
             overflowText = { text, style, color -> OverflowText(text, style, color, reduced) },
             onOpenMaps = {
                 collapse("openMap")
@@ -3441,84 +3567,20 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
         val lyricsEnabled by LyricsPreferences.enabled.collectAsState()
         val lyricsMode by LyricsPreferences.mode.collectAsState()
         val reserveLyricsSpace = lyricsEnabled && state.preview?.music == null && !state.local
-        val lyricLineLimit = 3
-        val lyricsStyle = MaterialTheme.typography.bodySmall
-        val titleStyle = MaterialTheme.typography.titleMedium
-        val titleLift = with(LocalDensity.current) { (titleStyle.fontSize * 0.5f).toDp() }
-        val lyricLineHeight = with(LocalDensity.current) { lyricsStyle.lineHeight.toDp() }
-        val lyricLift = with(LocalDensity.current) { (lyricsStyle.fontSize * 0.5f).toDp() }
-        val seekBarHeight = 36.dp
-        val additionalLyricHeight = lyricLineHeight * (lyricLineLimit - 1)
-        // The track sits at mid-height, so its upper touch area can share the reserved
-        // space. Keep the painted track clear of the third line at large font scales.
-        val lyricSeekGap = maxOf(
-            8.dp + additionalLyricHeight - lyricLineHeight * 1.5f,
-            additionalLyricHeight - seekBarHeight / 2f + 4.dp,
-        )
-        Box(Modifier.fillMaxWidth()) {
-        ExpandedStatusHeader()
-        Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.weight(1f).clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val displayTitle = musicDisplayTitle().ifBlank { stringResource(R.string.no_track_playing) }
-                    val trackLyrics by LyricsRepository.current.collectAsState()
-                    val activeLyric = if (reserveLyricsSpace &&
-                        trackLyrics.trackKey == state.lyricsRequest()?.identity()
-                    ) {
-                        syncedLyricLine(trackLyrics.forMode(lyricsMode), state.lyricClock, lyricsMode)
-                    } else null
-                    val displaySubtitle = when {
-                        state.preview?.music != null -> state.artist
-                        activeLyric != null -> activeLyric.text
-                        else -> state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
-                    }
-                    val fontOptions by FontStylePreferences.options.collectAsState()
-                    OverflowText(
-                        displayTitle,
-                        titleStyle.copy(
-                            fontFamily = IslandActivityFonts.musicTitle(fontOptions),
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        colors.onSurface,
-                        reduced,
-                        modifier = Modifier.offset(y = -titleLift),
-                    )
-                    Box(Modifier.fillMaxWidth()) {
-                        if (reserveLyricsSpace) {
-                            // The header is measured like the old one-line subtitle.
-                            Text(text = "", style = lyricsStyle, maxLines = 1)
-                        }
-                        val subtitleSlot = if (reserveLyricsSpace) Modifier.matchParentSize()
-                            .wrapContentHeight(Alignment.Top, unbounded = true) else Modifier
-                        // Both variants start on the same raised subtitle line.
-                        Box(subtitleSlot.offset(y = -lyricLift)) {
-                            if (activeLyric != null) {
-                                Text(
-                                    buildAnnotatedString {
-                                        append(displaySubtitle)
-                                        activeLyric.activeWords.forEach { word ->
-                                            addStyle(SpanStyle(color = colors.primary), word.startChar, word.endChar)
-                                        }
-                                    },
-                                    style = lyricsStyle,
-                                    color = colors.onSurface,
-                                    maxLines = lyricLineLimit,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            } else {
-                                OverflowText(
-                                    displaySubtitle,
-                                    lyricsStyle,
-                                    colors.onSurfaceVariant,
-                                    reduced,
-                                )
-                            }
-                        }
-                    }
-                }
-                }
+        val displayTitle = musicDisplayTitle().ifBlank { stringResource(R.string.no_track_playing) }
+        val trackLyrics by LyricsRepository.current.collectAsState()
+        val synced = if (reserveLyricsSpace && trackLyrics.trackKey == state.lyricsRequest()?.identity()) {
+            trackLyrics.forMode(lyricsMode)
+        } else null
+        val activeLyric = syncedLyricLine(synced, state.lyricClock, lyricsMode)
+        val displaySubtitle = when {
+            state.preview?.music != null -> state.artist
+            activeLyric != null -> activeLyric.text
+            else -> state.composer.ifBlank { state.artist }.ifBlank { stringResource(R.string.choose_music_file_prompt) }
+        }
+        val fontOptions by FontStylePreferences.options.collectAsState()
+        @Composable
+        fun Output() {
                 val outputLabel = stringResource(R.string.music_accessory_settings)
                 val configuredPanels by IslandPanelPreferences.musicPanels.collectAsState()
                 val spectrumBackground by animateColorAsState(
@@ -3536,30 +3598,206 @@ class IslandOverlay(private val context: Context, val windowType: Int = WindowMa
                 ) {
                     Spectrum(Modifier.size(width = 48.dp, height = 40.dp), spectrumStart, spectrumEnd)
                 }
-            }
-            Spacer(Modifier.height(if (reserveLyricsSpace) lyricSeekGap else 6.dp))
+        }
+        val lyricLineLimit = 3
+        val lyricsStyle = MaterialTheme.typography.bodySmall
+        val titleStyle = MaterialTheme.typography.titleMedium
+        val titleLift = with(LocalDensity.current) { (titleStyle.fontSize * 0.5f).toDp() }
+        val lyricLineHeight = with(LocalDensity.current) { lyricsStyle.lineHeight.toDp() }
+        val lyricLift = with(LocalDensity.current) { (lyricsStyle.fontSize * 0.5f).toDp() }
+        val seekBarHeight = 36.dp
+        val additionalLyricHeight = lyricLineHeight * (lyricLineLimit - 1)
+        // The track sits at mid-height, so its upper touch area can share the reserved
+        // space. Keep the painted track clear of the third line at large font scales.
+        val lyricSeekGap = maxOf(
+            8.dp + additionalLyricHeight - lyricLineHeight * 1.5f,
+            additionalLyricHeight - seekBarHeight / 2f + 4.dp,
+        )
+        Box(Modifier.fillMaxWidth()) {
+        ExpandedStatusHeader()
+        Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(top = topInset.dp, bottom = 8.dp)) {
             var seeking by remember { mutableStateOf(false) }
             var seekValue by remember { mutableFloatStateOf(0f) }
             val currentPos = playbackPosition
             val fraction = if (state.duration > 0) (currentPos.toFloat() / state.duration).coerceIn(0f, 1f) else 0f
             val displayedPosition = if (seeking) (state.duration * seekValue).toLong() else currentPos
+            @Composable
+            fun Seek(modifier: Modifier) {
             Slider(value = if (seeking) seekValue else fraction, onValueChange = { seeking = true; seekValue = it }, onValueChangeFinished = {
                 seekTo((state.duration * seekValue).toLong())
                 seeking = false
-            }, enabled = state.canSeek && state.duration > 0, modifier = Modifier.fillMaxWidth().height(seekBarHeight).semantics { contentDescription = positionDescription })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(time(displayedPosition), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text(if (state.duration > 0) "−${time((state.duration - displayedPosition).coerceAtLeast(0))}" else "", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }, enabled = state.canSeek && state.duration > 0, modifier = modifier.height(seekBarHeight).semantics { contentDescription = positionDescription })
             }
-            Spacer(Modifier.height(4.dp))
             val playSmoothCurve = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
             val radius by animateDpAsState(if (state.playing) 10.dp else 28.dp, if (reduced) snap() else tween(240, easing = playSmoothCurve), label = "playShape")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (roomy) 8.dp else 1.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { action(IslandService.BACK_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Replay10, stringResource(R.string.back_ten), Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
-                FilledTonalIconButton(onClick = { action(IslandService.PREVIOUS) }, enabled = state.canSkipPrevious, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(26.dp)) }
-                FilledIconButton(onClick = { action(IslandService.TOGGLE) }, modifier = Modifier.width(if (roomy) 72.dp else 48.dp).height(56.dp), shape = RoundedCornerShape(radius)) { Icon(if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow, if (state.playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(32.dp)) }
-                FilledTonalIconButton(onClick = { action(IslandService.NEXT) }, enabled = state.canSkipNext, modifier = Modifier.size(48.dp)) { Icon(Symbols.SkipNext, stringResource(R.string.next_track), Modifier.size(26.dp)) }
-                IconButton(onClick = { action(IslandService.FORWARD_TEN) }, enabled = state.canSeek, modifier = Modifier.size(48.dp)) { Icon(Symbols.Forward10, stringResource(R.string.forward_ten), Modifier.size(26.dp), tint = colors.onSecondaryContainer) }
+            val unfilled = IconButtonDefaults.iconButtonColors(
+                containerColor = Color.Transparent, contentColor = colors.onSurface,
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = colors.onSurface.copy(alpha = .38f),
+            )
+            @Composable
+            fun Transport(forward: Boolean, skip: Boolean) {
+                val compact = albumFrame.coverBackground
+                val button = Modifier.size(if (compact) 40.dp else 48.dp)
+                if (skip) {
+                    FilledTonalIconButton(
+                        onClick = { action(if (forward) IslandService.NEXT else IslandService.PREVIOUS) },
+                        enabled = if (forward) state.canSkipNext else state.canSkipPrevious,
+                        modifier = button,
+                        colors = if (albumFrame.skipFill) IconButtonDefaults.filledTonalIconButtonColors() else unfilled,
+                    ) {
+                        Icon(if (forward) Symbols.SkipNext else Symbols.SkipPrevious,
+                            stringResource(if (forward) R.string.next_track else R.string.previous_track),
+                            Modifier.size(if (compact) 24.dp else 26.dp))
+                    }
+                } else {
+                    IconButton(
+                        onClick = { action(if (forward) IslandService.FORWARD_TEN else IslandService.BACK_TEN) },
+                        enabled = state.canSeek, modifier = button,
+                    ) {
+                        Icon(if (forward) Symbols.Forward10 else Symbols.Replay10,
+                            stringResource(if (forward) R.string.forward_ten else R.string.back_ten),
+                            Modifier.size(if (compact) 22.dp else 26.dp), tint = colors.onSecondaryContainer)
+                    }
+                }
+            }
+            if (albumFrame.coverBackground) {
+                val bodyHeight = (musicPanelHeightDp() - MusicReadoutInsetDp - 8f).dp
+                val titleFont = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = IslandActivityFonts.musicTitle(fontOptions), fontWeight = FontWeight.Bold)
+                val subtitleFont = MaterialTheme.typography.bodySmall
+                val artist = state.artist.ifBlank { state.composer }
+                val hasLyrics = !synced?.lines.isNullOrEmpty()
+                val subtitle = buildAnnotatedString {
+                    append(activeLyric?.text.orEmpty())
+                    activeLyric?.activeWords?.forEach { word ->
+                        addStyle(SpanStyle(color = colors.primary), word.startChar, word.endChar)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(bodyHeight - 48.dp)) {
+                    Box(Modifier.align(Alignment.TopEnd).offset(y = if (bodyHeight < 145.dp) (-26).dp else (-6).dp)) { Output() }
+                    Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                        verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BoxWithConstraints(Modifier.weight(1f).then(anchors?.leadingModifier ?: Modifier)
+                            .clickable(enabled = state.preview?.music == null,
+                                onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource)) {
+                            val measure = androidx.compose.ui.text.rememberTextMeasurer()
+                            val inline = remember(displayTitle, artist, titleFont, subtitleFont, constraints.maxWidth) {
+                                measure.measure(displayTitle, titleFont, maxLines = 1, softWrap = false).size.width +
+                                    measure.measure(artist, subtitleFont, maxLines = 1, softWrap = false).size.width +
+                                    px(8f) <= constraints.maxWidth
+                            }
+                            Column {
+                                if (hasLyrics && subtitle.isNotBlank()) {
+                                    val maxLyricLines = if (bodyHeight >= 145.dp) 2 else 1
+                                    Text(
+                                        subtitle,
+                                        modifier = Modifier.padding(bottom = 3.dp),
+                                        style = subtitleFont,
+                                        color = Color.White,
+                                        maxLines = maxLyricLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (inline) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(displayTitle, Modifier.alignByBaseline(), style = titleFont, color = Color.White, maxLines = 1)
+                                        Text(artist, Modifier.alignByBaseline(), style = subtitleFont, color = Color(0xFFE4E4E4), maxLines = 1)
+                                    }
+                                } else {
+                                    Column {
+                                        OverflowText(displayTitle, titleFont, Color.White, reduced)
+                                        Text(artist, style = subtitleFont, color = Color(0xFFE4E4E4),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                        FilledIconButton(onClick = { action(IslandService.TOGGLE) },
+                            modifier = Modifier.width(if (roomy) 58.dp else 48.dp).height(48.dp),
+                            shape = RoundedCornerShape(radius)) {
+                            Icon(if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow,
+                                stringResource(if (state.playing) R.string.pause else R.string.play), Modifier.size(30.dp))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Transport(false, false)
+                    Transport(false, true)
+                    // Match the visible margin around the unfilled ten-second icons.
+                    // Leave the full slider touch target intact between the two gaps.
+                    val gap = if (roomy) 10.dp else 6.dp
+                    Spacer(Modifier.width(gap))
+                    Seek(Modifier.weight(1f).semantics { stateDescription = time(displayedPosition) + " / " + time(state.duration) })
+                    Spacer(Modifier.width(gap))
+                    Transport(true, true)
+                    Transport(true, false)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.weight(1f).clickable(enabled = state.preview?.music == null, onClickLabel = stringResource(R.string.open_source_app), onClick = ::openSource), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Album(Modifier.size(albumSize.dp).then(anchors?.leadingModifier ?: Modifier), colors, albumFrame, sharedSpinAngle)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OverflowText(
+                            displayTitle,
+                            titleStyle.copy(
+                                fontFamily = IslandActivityFonts.musicTitle(fontOptions),
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            colors.onSurface,
+                            reduced,
+                            modifier = Modifier.offset(y = -titleLift),
+                        )
+                        Box(Modifier.fillMaxWidth()) {
+                            if (reserveLyricsSpace) {
+                                // The header is measured like the old one-line subtitle.
+                                Text(text = "", style = lyricsStyle, maxLines = 1)
+                            }
+                            val subtitleSlot = if (reserveLyricsSpace) Modifier.matchParentSize()
+                                .wrapContentHeight(Alignment.Top, unbounded = true) else Modifier
+                            // Both variants start on the same raised subtitle line.
+                            Box(subtitleSlot.offset(y = -lyricLift)) {
+                                if (activeLyric != null) {
+                                    Text(
+                                        buildAnnotatedString {
+                                            append(displaySubtitle)
+                                            activeLyric.activeWords.forEach { word ->
+                                                addStyle(SpanStyle(color = colors.primary), word.startChar, word.endChar)
+                                            }
+                                        },
+                                        style = lyricsStyle,
+                                        color = colors.onSurface,
+                                        maxLines = lyricLineLimit,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    OverflowText(
+                                        displaySubtitle,
+                                        lyricsStyle,
+                                        colors.onSurfaceVariant,
+                                        reduced,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    }
+                    Output()
+                }
+                Spacer(Modifier.height(if (reserveLyricsSpace) lyricSeekGap else 6.dp))
+                Seek(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(time(displayedPosition), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text(if (state.duration > 0) "−${time((state.duration - displayedPosition).coerceAtLeast(0))}" else "", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (roomy) 8.dp else 1.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    Transport(false, false)
+                    Transport(false, true)
+                    FilledIconButton(onClick = { action(IslandService.TOGGLE) }, modifier = Modifier.width(if (roomy) 72.dp else 48.dp).height(56.dp), shape = RoundedCornerShape(radius)) { Icon(if (state.playing) Symbols.PauseFilled else Symbols.PlayArrow, if (state.playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(32.dp)) }
+                    Transport(true, true)
+                    Transport(true, false)
+                }
             }
             AnimatedVisibility(
                 visible = showOutputSwitcher,

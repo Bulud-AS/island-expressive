@@ -52,7 +52,7 @@
     <string name="geometry_description">前置摄像头开孔和显示尺寸</string>
     <string name="motion_description">动画和状态栏</string>
     <string name="by_feature">按功能</string>
-    <string name="music_description">专辑封面和频谱</string>
+    <string name="music_description">专辑封面、歌词和频谱</string>
     <string name="expanded_height">展开高度</string>
     <string name="payment_background_description">背景形状和尺寸</string>
     <string name="color_theme">颜色主题</string>
@@ -92,7 +92,7 @@
     <string name="show_purchase_amount">显示购买金额</string>
     <string name="show_wallet_yen">显示 Google 钱包购买通知中的日元金额。</string>
     <string name="advanced_settings">高级设置</string>
-    <string name="advanced_settings_description">音频分析、设备内 ADB 和其他权限</string>
+    <string name="advanced_settings_description">设备端 ADB 和其他权限</string>
     <string name="audio_analysis">音频分析</string>
     <string name="audio_analysis_permission">音频分析权限</string>
     <string name="stop_shared_audio">停止分析共享音频</string>
@@ -556,8 +556,8 @@
     <string name="motion_presets_title">缓动预设</string>
     <string name="motion_presets_subtitle">可为各类动画单独设置贝塞尔曲线或弹簧物理参数</string>
     <string name="motion_graph_description">%1$s 缓动曲线图：%2$s</string>
-    <string name="motion_graph_drag_hint">在方框内拖动即可平滑相对移动最近的控制手柄</string>
-    <string name="motion_graph_spring_hint">左右拖动调节速度，上下拖动调节弹力</string>
+    <string name="motion_graph_drag_hint">长按后拖动，调整最近的控制点</string>
+    <string name="motion_graph_spring_hint">长按后左右拖动调节速度，上下拖动调节弹力</string>
     <string name="motion_mode_bezier">贝塞尔曲线</string>
     <string name="motion_mode_spring">弹簧物理</string>
     <string name="motion_undo">撤销</string>
@@ -576,15 +576,7 @@
     <string name="motion_axis_duration">时长倍率</string>
     <string name="motion_axis_damping">阻尼比 (damping)</string>
     <string name="motion_axis_stiffness">刚度 (stiffness)</string>
-    <string name="nav_style_description">切换 M3E 全新设计与经典样式</string>
-    <string name="nav_style_title">展开布局</string>
-    <string name="nav_style_subtitle">可随时在 M3E 重构界面与原有经典布局间切换对比</string>
-    <string name="nav_style_m3e_redesign">M3E 全新设计</string>
-    <string name="nav_style_m3e_redesign_description">非对称便当卡片、高对比转向模块与分段操作栏</string>
-    <string name="nav_style_classic">经典样式</string>
-    <string name="nav_style_classic_description">原有的简洁纵向导航布局</string>
     <string name="nav_style_preview_title">按出行方式预览</string>
-    <string name="nav_style_preview_subtitle">点击即可在 Island 上使用当前布局预览对应模式</string>
     <string name="performance_mode">性能模式</string>
     <string name="performance_lightweight">轻量</string>
     <string name="performance_lightweight_description">关闭模糊与极光背景，降低FFT频率和封面分辨率以更省电流畅</string>
@@ -630,4 +622,20 @@
     <string name="release_update_notifications_description">通知新稳定版发布。需允许 Android 通知。</string>
     <string name="release_update_available">Island Expressive 有新版本</string>
     <string name="release_update_open">%1$s 已发布。点按打开发布页面。</string>
+    <string name="continuous_corners">连续曲线（超椭圆）</string>
+    <string name="drag_cutout">拖动预览以调整水平位置和深度。</string>
+    <string name="open_height">展开高度</string>
+    <string name="close_height">收起高度</string>
+    <string name="motion_perspective">展开时的透视效果</string>
+    <string name="separate_height">单独设置展开和收起的高度曲线</string>
+    <string name="settings_style">设置界面样式</string>
+    <string name="switch_icons">开关显示图标</string>
+    <string name="settings_continuous">卡片使用连续曲线</string>
+    <string name="floating_nav">悬浮导航栏</string>
+    <string name="drop_in">Island 从上方滑入</string>
+    <string name="cover_background">将专辑封面用作背景</string>
+    <string name="cover_background_hint">将控件移到底部。没有封面时使用默认背景。</string>
+    <string name="music_skip_fill">填充上一首和下一首按钮背景</string>
+    <string name="lyrics_settings">歌词</string>
+    <string name="listener_features">音乐播放和导航通知</string>
 </resources>

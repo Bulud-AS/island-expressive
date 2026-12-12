@@ -1,6 +1,7 @@
 package jp.bulud.island
 
 internal enum class IslandFeature(val label: String, val labelRes: Int, val clock: ClockKind? = null) {
+    Live("ライブ", R.string.live_island),
     Charging("充電", R.string.charging),
     Navigation("マップ", R.string.maps),
     Timer("タイマー", R.string.timer, ClockKind.Timer),
@@ -31,7 +32,7 @@ internal fun IslandState.activeFeatures(): IslandFeatures {
         it.demo || !PlaybackMath.hideForSource(it.sourcePackage, foregroundPackage)
     }
     val ringing = visibleCall?.phase == CallPhase.Ringing
-    val regular = buildList {
+    val regular = buildList<IslandFeature> {
         if (ringing) add(IslandFeature.Call)
         if (navigation.active && (preview != null || !PlaybackMath.hideForSource(navigation.packageName, foregroundPackage))) {
             add(IslandFeature.Navigation)
@@ -44,6 +45,10 @@ internal fun IslandState.activeFeatures(): IslandFeatures {
             add(IslandFeature.Music)
         }
         if (showClock && clocks.any { it.kind == ClockKind.Stopwatch }) add(IslandFeature.Stopwatch)
+        if (preview == null && (live.isNotEmpty() || tools.isNotEmpty())) add(IslandFeature.Live)
     }
-    return IslandFeatures(regular, charging = chargingBanner != null && !ringing)
+    val ordered = if (priority.isNotEmpty() && preview == null) regular.sortedBy {
+        if (ringing && it == IslandFeature.Call) -1 else priority.indexOf(it.name).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
+    } else regular
+    return IslandFeatures(ordered, charging = chargingBanner != null && !ringing)
 }

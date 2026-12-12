@@ -2,19 +2,14 @@
 package jp.bulud.island
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.text.format.DateFormat
 import java.util.Calendar
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -28,7 +23,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -38,7 +32,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -47,64 +40,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-
-internal enum class NavigationLayoutStyle(
-    val id: String,
-    val labelRes: Int,
-    val descriptionRes: Int,
-) {
-    ExpressiveBento(
-        id = "expressive_bento",
-        labelRes = R.string.nav_style_m3e_redesign,
-        descriptionRes = R.string.nav_style_m3e_redesign_description,
-    ),
-    Classic(
-        id = "classic",
-        labelRes = R.string.nav_style_classic,
-        descriptionRes = R.string.nav_style_classic_description,
-    );
-
-    companion object {
-        fun fromId(id: String?): NavigationLayoutStyle =
-            entries.firstOrNull { it.id == id } ?: ExpressiveBento
-    }
-}
-
-internal object NavigationStylePreferences {
-    const val KEY_LAYOUT_STYLE = "navigation_layout_style"
-    private val mutable = MutableStateFlow(NavigationLayoutStyle.ExpressiveBento)
-    val style: StateFlow<NavigationLayoutStyle> = mutable
-    private var prefs: SharedPreferences? = null
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, key ->
-        if (key == null || key == KEY_LAYOUT_STYLE) {
-            mutable.value = NavigationLayoutStyle.fromId(shared.getString(KEY_LAYOUT_STYLE, null))
-        }
-    }
-
-    fun bind(context: Context) {
-        if (prefs != null) return
-        val shared = context.applicationContext.getSharedPreferences("island", Context.MODE_PRIVATE)
-        prefs = shared
-        mutable.value = NavigationLayoutStyle.fromId(shared.getString(KEY_LAYOUT_STYLE, null))
-        shared.registerOnSharedPreferenceChangeListener(listener)
-    }
-
-    fun setStyle(shared: SharedPreferences, next: NavigationLayoutStyle) {
-        shared.edit().putString(KEY_LAYOUT_STYLE, next.id).apply()
-        mutable.value = next
-    }
-}
 
 private val BentoSurfaceDark = Color(0xFF17191E)
 private val BentoTrackDark = Color(0xFF13151A)
@@ -2242,137 +2185,30 @@ private fun bentoRouteReadout(nav: NavigationState, direction: String?): String 
 }
 
 @Composable
-internal fun NavigationStyleSettingsPanel(
-    prefs: SharedPreferences,
-    onPreviewMode: (NavigationTransportMode) -> Unit,
-) {
-    val selectedStyle by NavigationStylePreferences.style.collectAsState()
-    val scheme = MaterialTheme.colorScheme
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader(
-                title = stringResource(R.string.nav_style_title),
-                subtitle = stringResource(R.string.nav_style_subtitle),
+internal fun NavigationPreviewPanel(onPreviewMode: (NavigationTransportMode) -> Unit) {
+    SectionHeader(title = stringResource(R.string.nav_style_preview_title))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        NavigationTransportMode.entries.forEachIndexed { index, mode ->
+            SegmentedActionItem(
+                title = stringResource(mode.previewLabel),
+                subtitle = "",
+                badge = null,
+                positive = false,
+                onClick = { onPreviewMode(mode) },
+                index = index,
+                count = NavigationTransportMode.entries.size,
+                icon = Symbols.PlayArrow,
             )
-            Column(
-                modifier = Modifier.fillMaxWidth().selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (option in NavigationLayoutStyle.entries) {
-                    val selected = option == selectedStyle
-                    val radius by animateDpAsState(if (selected) 24.dp else 14.dp, expressiveSpatialSpec<Dp>(), label = "navStyleShape")
-                    val bg by animateColorAsState(
-                        if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-                        expressiveEffectsSpec<Color>(), label = "navStyleBg",
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(radius))
-                            .background(bg)
-                            .selectable(selected, role = Role.RadioButton, onClick = {
-                                NavigationStylePreferences.setStyle(prefs, option)
-                            })
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    stringResource(option.labelRes),
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
-                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-                                )
-                                Text(
-                                    stringResource(option.descriptionRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (selected) scheme.onSecondaryContainer.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
-                                )
-                            }
-                            if (selected) {
-                                Icon(Symbols.CheckCircle, null, Modifier.size(20.dp), tint = scheme.primary)
-                            }
-                        }
-                        // Mini architectural schematic preview comparing Bento vs Classic
-                        NavigationLayoutSchematic(option, scheme.primary)
-                    }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader(
-                title = stringResource(R.string.nav_style_preview_title),
-                subtitle = stringResource(R.string.nav_style_preview_subtitle),
-            )
-            val modes = listOf(
-                NavigationTransportMode.Flight to R.string.flight,
-                NavigationTransportMode.Shinkansen to R.string.bullet_train,
-                NavigationTransportMode.Train to R.string.train,
-                NavigationTransportMode.Bus to R.string.bus,
-                NavigationTransportMode.Walk to R.string.walking,
-                NavigationTransportMode.Car to R.string.driving,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                modes.forEachIndexed { index, (mode, labelRes) ->
-                    SegmentedActionItem(
-                        title = stringResource(labelRes),
-                        subtitle = stringResource(selectedStyle.labelRes),
-                        badge = null,
-                        positive = false,
-                        onClick = { onPreviewMode(mode) },
-                        index = index,
-                        count = modes.size,
-                        icon = Symbols.PlayArrow,
-                    )
-                }
-            }
         }
     }
 }
 
-@Composable
-private fun NavigationLayoutSchematic(style: NavigationLayoutStyle, accent: Color) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().height(74.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF141519),
-    ) {
-        if (style == NavigationLayoutStyle.ExpressiveBento) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(Modifier.width(26.dp).fillMaxHeight().background(accent, RoundedCornerShape(8.dp)))
-                    Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF242832), RoundedCornerShape(10.dp)))
-                }
-                Box(Modifier.fillMaxWidth().height(10.dp).background(Color(0xFF1C1F27), CircleShape))
-                Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight().background(accent.copy(alpha = 0.35f), RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 3.dp, bottomEnd = 3.dp)))
-                    Box(Modifier.width(34.dp).fillMaxHeight().background(BentoStopBg, RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp)))
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Box(Modifier.width(74.dp).height(12.dp).background(Color(0xFFDFE3EC), CircleShape))
-                    Box(Modifier.width(42.dp).height(12.dp).background(Color(0xFF282C35), CircleShape))
-                }
-                Box(Modifier.fillMaxWidth().height(6.dp).background(accent.copy(alpha = 0.7f), CircleShape))
-                Box(Modifier.fillMaxWidth().height(14.dp).background(Color(0xFF2A2A2E), CircleShape))
-            }
-        }
+internal val NavigationTransportMode.previewLabel: Int
+    get() = when (this) {
+        NavigationTransportMode.Flight -> R.string.flight
+        NavigationTransportMode.Shinkansen -> R.string.bullet_train
+        NavigationTransportMode.Train -> R.string.train
+        NavigationTransportMode.Bus -> R.string.bus
+        NavigationTransportMode.Walk -> R.string.walking
+        NavigationTransportMode.Car -> R.string.driving
     }
-}

@@ -119,22 +119,10 @@ internal fun PerformanceModeSettingsPanel() {
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SettingsHeading(stringResource(R.string.performance_mode))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PerformanceMode.entries.forEach { option ->
-                    FilterChip(
-                        selected = current == option,
-                        onClick = { PerformancePreferences.setMode(context, option) },
-                        label = { Text(stringResource(option.labelRes)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                }
+            InfoHeading(stringResource(R.string.performance_mode), stringResource(current.descriptionRes))
+            ConnectedChoices(PerformanceMode.entries, current, { PerformancePreferences.setMode(context, it) }) {
+                stringResource(it.labelRes)
             }
-            Text(
-                stringResource(current.descriptionRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

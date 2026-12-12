@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandPreviewTest {
+    @Test fun coverLayoutRequiresOptInAndArtworkOrDemo() {
+        val default = AlbumFrameOptions()
+        assertFalse(default.useCover(hasArtwork = true, demo = false))
+        assertFalse(default.useCover(hasArtwork = false, demo = true))
+        val enabled = default.copy(coverBackground = true)
+        assertFalse(enabled.useCover(hasArtwork = false, demo = false))
+        assertTrue(enabled.useCover(hasArtwork = true, demo = false))
+        assertTrue(enabled.useCover(hasArtwork = false, demo = true))
+    }
+
     @Test fun previewsProjectTheOverlayWithoutReplacingLiveState() {
         val live = IslandState(
             playing = true,

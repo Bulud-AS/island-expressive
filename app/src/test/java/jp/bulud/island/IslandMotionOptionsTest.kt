@@ -71,11 +71,9 @@ class IslandMotionOptionsTest {
     }
 
     @Test
-    fun navigationLayoutStyleParsesBothAndDefaultsToExpressiveBento() {
-        assertEquals(NavigationLayoutStyle.ExpressiveBento, NavigationLayoutStyle.fromId(null))
-        assertEquals(NavigationLayoutStyle.ExpressiveBento, NavigationLayoutStyle.fromId("unknown"))
-        assertEquals(NavigationLayoutStyle.ExpressiveBento, NavigationLayoutStyle.fromId("expressive_bento"))
-        assertEquals(NavigationLayoutStyle.Classic, NavigationLayoutStyle.fromId("classic"))
+    fun everyTransportModeHasItsOwnPreview() {
+        val labels = NavigationTransportMode.entries.map { it.previewLabel }
+        assertEquals(6, labels.distinct().size)
     }
 
     @Test

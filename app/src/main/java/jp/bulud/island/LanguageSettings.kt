@@ -85,7 +85,13 @@ internal fun LanguageSettings(
     language: IslandLanguage,
     onLanguageSelected: (IslandLanguage) -> Unit,
 ) {
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    if (LocalSimple.current) {
+        SimpleOptions(IslandLanguage.entries, language, onLanguageSelected) {
+            if (it == IslandLanguage.System) stringResource(R.string.follow_device) else it.nativeName
+        }
+        return
+    }
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         IslandLanguage.entries.forEachIndexed { index, option ->
             val selected = option == language
             SegmentedSurface(index, IslandLanguage.entries.size) {

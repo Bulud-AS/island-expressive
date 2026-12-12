@@ -50,7 +50,7 @@ class LocalAdbService : Service() {
         )
         val messageText = state.message.ifBlank { IslandLanguage.text(this, R.string.not_connected) }
         val builder = Notification.Builder(this, "adb_pairing")
-            .setSmallIcon(R.drawable.ic_island)
+            .setSmallIcon(R.drawable.ic_notification_island)
             .setContentTitle(IslandLanguage.text(this, R.string.adb_pairing_notification_title))
             .setContentText(messageText)
             .setStyle(Notification.BigTextStyle().bigText(messageText))

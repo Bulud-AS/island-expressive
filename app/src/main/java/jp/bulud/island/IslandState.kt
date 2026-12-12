@@ -42,6 +42,9 @@ data class IslandState(
     val clocks: List<ClockActivity> = emptyList(),
     val call: CallActivity? = null,
     val preview: IslandPreview? = null,
+    val live: List<LiveItem> = emptyList(),
+    val tools: List<LiveItem> = emptyList(),
+    val priority: List<String> = emptyList(),
     val nfc: NfcNotice? = null,
     val bluetoothNotice: BluetoothNotice? = null,
 ) {

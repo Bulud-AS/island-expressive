@@ -52,7 +52,7 @@
     <string name="geometry_description">Recorte de la cámara y dimensiones</string>
     <string name="motion_description">Animaciones y barra de estado</string>
     <string name="by_feature">Por función</string>
-    <string name="music_description">Carátula y espectro</string>
+    <string name="music_description">Portada, letras y espectro</string>
     <string name="expanded_height">Altura expandida</string>
     <string name="payment_background_description">Forma y tamaño del fondo</string>
     <string name="color_theme">Tema de color</string>
@@ -92,7 +92,7 @@
     <string name="show_purchase_amount">Mostrar importe de compra</string>
     <string name="show_wallet_yen">Muestra los importes en yenes de los avisos de compra de Google Wallet.</string>
     <string name="advanced_settings">Ajustes avanzados</string>
-    <string name="advanced_settings_description">Análisis de audio, ADB en el dispositivo y otros permisos</string>
+    <string name="advanced_settings_description">ADB local y otros permisos</string>
     <string name="audio_analysis">Análisis de audio</string>
     <string name="audio_analysis_permission">Permiso de análisis de audio</string>
     <string name="stop_shared_audio">Detener el análisis del audio compartido</string>
@@ -556,8 +556,8 @@
     <string name="motion_presets_title">Curvas preajustadas</string>
     <string name="motion_presets_subtitle">Configura curvas Bézier o física de resorte por animación</string>
     <string name="motion_graph_description">Gráfico de curva para %1$s: %2$s</string>
-    <string name="motion_graph_drag_hint">Arrastra dentro del cuadro para mover suavemente el punto más cercano</string>
-    <string name="motion_graph_spring_hint">Arrastra en horizontal para velocidad y en vertical para rebote</string>
+    <string name="motion_graph_drag_hint">Mantén pulsado y arrastra para mover el punto más cercano</string>
+    <string name="motion_graph_spring_hint">Mantén pulsado y arrastra en horizontal para la velocidad o en vertical para el rebote</string>
     <string name="motion_mode_bezier">Bézier</string>
     <string name="motion_mode_spring">Resorte</string>
     <string name="motion_undo">Deshacer</string>
@@ -576,15 +576,7 @@
     <string name="motion_axis_duration">Escala de duración</string>
     <string name="motion_axis_damping">Amortiguación (damping)</string>
     <string name="motion_axis_stiffness">Rigidez (stiffness)</string>
-    <string name="nav_style_description">Cambiar entre rediseño M3E y clásico</string>
-    <string name="nav_style_title">Diseño expandido</string>
-    <string name="nav_style_subtitle">Alterna entre el rediseño Bento M3E y el diseño clásico</string>
-    <string name="nav_style_m3e_redesign">Rediseño M3E</string>
-    <string name="nav_style_m3e_redesign_description">Tarjetas Bento asimétricas, bloques de maniobra y barra dividida</string>
-    <string name="nav_style_classic">Estilo clásico</string>
-    <string name="nav_style_classic_description">Diseño vertical original de navegación</string>
     <string name="nav_style_preview_title">Vista previa por transporte</string>
-    <string name="nav_style_preview_subtitle">Toca un modo para probarlo en Island con el diseño activo</string>
     <string name="performance_mode">Modo de rendimiento</string>
     <string name="performance_lightweight">Ligero</string>
     <string name="performance_lightweight_description">Desactiva desenfoque y fondo aurora, reduciendo la frecuencia FFT y resolución de carátulas</string>
@@ -630,4 +622,20 @@
     <string name="release_update_notifications_description">Recibe avisos de versiones estables. Requiere permiso de notificaciones de Android.</string>
     <string name="release_update_available">Nueva versión de Island Expressive</string>
     <string name="release_update_open">%1$s ya está disponible. Toca para abrir la página de la versión.</string>
+    <string name="continuous_corners">Curvas continuas (squircle)</string>
+    <string name="drag_cutout">Arrastra la vista previa para ajustar la posición horizontal y la profundidad.</string>
+    <string name="open_height">Altura al abrir</string>
+    <string name="close_height">Altura al cerrar</string>
+    <string name="motion_perspective">Perspectiva al expandir</string>
+    <string name="separate_height">Curvas de altura independientes al abrir y cerrar</string>
+    <string name="settings_style">Estilo de ajustes</string>
+    <string name="switch_icons">Iconos en los interruptores</string>
+    <string name="settings_continuous">Curvas continuas en tarjetas</string>
+    <string name="floating_nav">Barra de navegación flotante</string>
+    <string name="drop_in">Deslizar Island desde arriba</string>
+    <string name="cover_background">Usar la portada como fondo</string>
+    <string name="cover_background_hint">Controles en la parte inferior. Sin portada se usa el fondo estándar.</string>
+    <string name="music_skip_fill">Rellenar el fondo de los botones de pista anterior y siguiente</string>
+    <string name="lyrics_settings">Letras</string>
+    <string name="listener_features">Notificaciones de música y navegación</string>
 </resources>

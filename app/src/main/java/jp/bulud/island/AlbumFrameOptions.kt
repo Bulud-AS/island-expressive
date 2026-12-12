@@ -95,8 +95,12 @@ internal data class AlbumFrameOptions(
     val spinEnabled: Boolean = false,
     val spinSpeed: Float = DEFAULT_SPIN_SPEED,
     val rotateArtwork: Boolean = false,
+    val coverBackground: Boolean = false,
+    val skipFill: Boolean = false,
 ) {
     companion object {
+        const val KEY_SKIP_FILL = "music_skip_fill"
+        const val KEY_BACKGROUND = "album_cover_background"
         const val KEY_SHAPE = "album_shape"
         const val KEY_SCALE = "album_scale"
         const val KEY_ROTATION = "album_rotation"
@@ -114,6 +118,8 @@ internal data class AlbumFrameOptions(
                 else -> false
             }
             return AlbumFrameOptions(
+                skipFill = prefs.getBoolean(KEY_SKIP_FILL, false),
+                coverBackground = prefs.getBoolean(KEY_BACKGROUND, false),
                 shape = AlbumFrameShape.fromId(prefs.getString(KEY_SHAPE, AlbumFrameShape.Default.id)),
                 scale = prefs.getFloat(KEY_SCALE, DEFAULT_SCALE).coerceIn(0.9f, 1.4f),
                 rotation = prefs.getFloat(KEY_ROTATION, 0f).coerceIn(0f, 360f),
@@ -144,6 +150,8 @@ internal object AlbumFramePreferences {
     fun update(shared: SharedPreferences, transform: (AlbumFrameOptions) -> AlbumFrameOptions) {
         val next = transform(AlbumFrameOptions.from(shared))
         shared.edit()
+            .putBoolean(AlbumFrameOptions.KEY_SKIP_FILL, next.skipFill)
+            .putBoolean(AlbumFrameOptions.KEY_BACKGROUND, next.coverBackground)
             .putString(AlbumFrameOptions.KEY_SHAPE, next.shape.id)
             .putFloat(AlbumFrameOptions.KEY_SCALE, next.scale)
             .putFloat(AlbumFrameOptions.KEY_ROTATION, next.rotation)
@@ -157,6 +165,8 @@ internal object AlbumFramePreferences {
     fun reset(shared: SharedPreferences) {
         val defaults = AlbumFrameOptions()
         shared.edit()
+            .putBoolean(AlbumFrameOptions.KEY_SKIP_FILL, defaults.skipFill)
+            .putBoolean(AlbumFrameOptions.KEY_BACKGROUND, defaults.coverBackground)
             .putString(AlbumFrameOptions.KEY_SHAPE, defaults.shape.id)
             .putFloat(AlbumFrameOptions.KEY_SCALE, defaults.scale)
             .putFloat(AlbumFrameOptions.KEY_ROTATION, defaults.rotation)
@@ -289,8 +299,21 @@ internal fun AlbumFrameSettingsPanel(
                 }
             },
         )
+        SegmentedSwitchItem(
+            title = stringResource(R.string.cover_background),
+            description = stringResource(R.string.cover_background_hint),
+            checked = options.coverBackground,
+            onCheckedChange = { enabled -> AlbumFramePreferences.update(prefs) { it.copy(coverBackground = enabled) } },
+            index = 0, count = 2, icon = Symbols.Album,
+        )
+        SegmentedSwitchItem(
+            title = stringResource(R.string.music_skip_fill), description = "",
+            checked = options.skipFill,
+            onCheckedChange = { enabled -> AlbumFramePreferences.update(prefs) { it.copy(skipFill = enabled) } },
+            index = 1, count = 2, icon = Symbols.SkipNext,
+        )
         val itemCount = if (options.spinEnabled) 6 else 4
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SegmentedSurface(index = 0, count = itemCount) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
@@ -321,7 +344,7 @@ internal fun AlbumFrameSettingsPanel(
                                     placeholderTint = Color(0xFFB5B5B5),
                                     sharedSpinAngle = previewSpin,
                                 )
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         stringResource(options.shape.label),
                                         style = MaterialTheme.typography.titleMediumEmphasized,
@@ -452,7 +475,7 @@ internal fun AlbumFrameSettingsPanel(
                 enter = if (reduced) fadeIn(snap()) else fadeIn(expressiveEffectsSpec()) + expandVertically(expressiveSpatialSpec()),
                 exit = if (reduced) fadeOut(snap()) else fadeOut(expressiveEffectsSpec()) + shrinkVertically(expressiveSpatialSpec()),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SegmentedSliderItem(
                         label = stringResource(R.string.playback_rotation_speed),
                         value = options.spinSpeed,

@@ -242,11 +242,17 @@ internal class BluetoothConnections(
                         batteryLevels.remove(address)
                         return
                     }
-                    batteryLevels[address] = level
+                    val previousLevel = batteryLevels.put(address, level)
                     deferredNotice?.takeIf { it.address == address }?.let { pending ->
                         deferredNotice = pending.copy(notice = pending.notice.copy(batteryPercent = level))
                     }
                     val (activeAddress, notice) = lastNotice ?: return
+                    if (activeAddress == address && notice.kind == BluetoothKind.Earbuds &&
+                        previousLevel != null && previousLevel > 20 && level <= 20 &&
+                        context.getSharedPreferences("island", 0).getBoolean("live_low", false) && canPresent()) {
+                        publish(address, notice.copy(batteryPercent = level, startedAtMs = SystemClock.elapsedRealtime(), details = null))
+                        return
+                    }
                     if (activeAddress != address || notice.expiresAtMs <= SystemClock.elapsedRealtime()) return
                     val updated = notice.copy(batteryPercent = level)
                     IslandBus.update { if (it.bluetoothNotice == notice) it.copy(bluetoothNotice = updated) else it }

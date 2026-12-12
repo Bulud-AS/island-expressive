@@ -61,14 +61,15 @@ internal enum class IslandTab(val label: Int, val shortLabel: Int = label) {
     Home(R.string.home),
     Design(R.string.customize, R.string.design),
     Connect(R.string.connections, R.string.connect_navigation),
-    Language(R.string.language_settings, R.string.language),
     Debug(R.string.debug),
+    General(R.string.general),
 }
 
 internal enum class DesignCategory(val label: Int) {
-    Overview(R.string.customize), General(R.string.general), Appearance(R.string.palette),
+    Overview(R.string.customize), Appearance(R.string.palette),
     Typography(R.string.typography),
     Geometry(R.string.position_and_size), Motion(R.string.display_and_motion),
+    Album(R.string.album_frame), Spectrum(R.string.spectrum), Lyrics(R.string.lyrics_settings),
     Music(R.string.music), Maps(R.string.maps), Clock(R.string.timer_stopwatch), Payment(R.string.payment),
 }
 
@@ -124,13 +125,20 @@ class MainActivity : ComponentActivity() {
         PaymentBackgroundPreferences.bind(this)
         FontStylePreferences.bind(this)
         IslandMotionPreferences.bind(this)
-        NavigationStylePreferences.bind(this)
         PerformancePreferences.bind(this)
         LyricsPreferences.bind(this)
         IslandPanelPreferences.bind(this)
         if (!IslandBus.state.value.overlay) StatusBarControl.restore(this)
         enableEdgeToEdge()
         setContent { App() }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        val oldLocales = resources.configuration.locales
+        super.onConfigurationChanged(newConfig)
+        if (Build.VERSION.SDK_INT >= 33 && oldLocales != newConfig.locales) {
+            FontStylePreferences.refreshLanguage(this)
+        }
     }
 
     override fun onResume() {
@@ -344,7 +352,10 @@ class MainActivity : ComponentActivity() {
             motionScheme = if (reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
             typography = IslandTypography,
         ) {
-            CompositionLocalProvider(LocalReducedMotion provides reduceMotion) {
+            CompositionLocalProvider(
+                LocalReducedMotion provides reduceMotion,
+                LocalStyle provides rememberSettingsStyle(prefs),
+            ) {
                 var selectedTab by rememberSaveable { mutableStateOf(IslandTab.Home) }
                 var designCategory by rememberSaveable { mutableStateOf(DesignCategory.Overview) }
                 val stateFlow = remember(selectedTab) {
@@ -439,6 +450,12 @@ class MainActivity : ComponentActivity() {
                     if (tab == IslandTab.Design && selectedTab == tab) designCategory = DesignCategory.Overview
                     selectedTab = tab
                 }
+                fun backFromDesign() {
+                    designCategory = when (designCategory) {
+                        DesignCategory.Album, DesignCategory.Spectrum, DesignCategory.Lyrics -> DesignCategory.Music
+                        else -> DesignCategory.Overview
+                    }
+                }
                 val designDetail = selectedTab == IslandTab.Design && designCategory != DesignCategory.Overview
                 if (showOnboarding) {
                     SettingsOnboarding(
@@ -475,15 +492,19 @@ class MainActivity : ComponentActivity() {
                         showOnboarding = false
                     }
                 } else {
-                    androidx.activity.compose.BackHandler(enabled = designDetail || selectedTab != IslandTab.Home) {
-                        if (designDetail) designCategory = DesignCategory.Overview else selectTab(IslandTab.Home)
+                    var simple by remember { mutableStateOf(prefs.getBoolean("simple_ui", false)) }
+                    fun switchMode(enabled: Boolean) {
+                        prefs.edit().putBoolean("simple_ui", enabled).apply()
+                        simple = enabled
+                        designCategory = DesignCategory.Overview
+                        selectTab(IslandTab.Home)
                     }
-                    SettingsShell(
-                        SettingsDestination(selectedTab, if (selectedTab == IslandTab.Design) designCategory else DesignCategory.Overview),
-                        onSelect = ::selectTab,
-                        onBack = if (designDetail) ({ designCategory = DesignCategory.Overview }) else null,
-                    ) { page ->
-                        if (state.message.isNotBlank()) {
+                    val destination = SettingsDestination(selectedTab,
+                        if (selectedTab == IslandTab.Design) designCategory else DesignCategory.Overview)
+                    val settingsPage: @Composable (SettingsDestination) -> Unit = { page ->
+                        if (state.message.isNotBlank() && LocalSimple.current) {
+                            Text(state.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (state.message.isNotBlank()) {
                             Surface(shape = RoundedCornerShape(16.dp), color = scheme.tertiaryContainer,
                                 contentColor = scheme.onTertiaryContainer) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -500,22 +521,22 @@ class MainActivity : ComponentActivity() {
                                     reduced = reduceMotion,
                                     hasListener = hasListener,
                                     hasOverlay = hasOverlay,
-                                    onOpenDesign = { selectTab(IslandTab.Design) },
-                                    onOpenConnect = { selectTab(IslandTab.Connect) },
-                                    onOpenDebug = { selectTab(IslandTab.Debug) },
-                                    onOpenGuide = { showOnboarding = true },
+                                    onExitLocal = { IslandService.send(this@MainActivity, IslandService.EXTERNAL) },
                                     onToggleOverlay = ::toggleOverlay,
                                     onOpenFiles = { files.launch(arrayOf("audio/*")) },
                                 )
                             }
 
-                            IslandTab.Design -> if (page.design == DesignCategory.General) {
+                            IslandTab.General -> {
+                                SegmentedSwitchItem("Simple UI", "",
+                                    simple, ::switchMode, 0, 1, Symbols.Layers)
+
                                 var hideOnLockScreen by remember {
                                     mutableStateOf(prefs.getBoolean(HideOnLockScreenPreference, false))
                                 }
                                 SegmentedSwitchItem(
                                     title = stringResource(R.string.hide_on_lock_screen),
-                                    description = stringResource(R.string.hide_on_lock_screen_description),
+                                    description = "",
                                     checked = hideOnLockScreen,
                                     onCheckedChange = {
                                         hideOnLockScreen = it
@@ -541,7 +562,19 @@ class MainActivity : ComponentActivity() {
                                     count = 1,
                                 )
                                 PerformanceModeSettingsPanel()
-                            } else DesignTab(
+                                SettingsHeading(stringResource(R.string.language_settings))
+                                LanguageSettings(
+                                    language = remember(androidx.compose.ui.platform.LocalConfiguration.current.locales) {
+                                        IslandLanguage.current(this@MainActivity)
+                                    },
+                                    onLanguageSelected = { IslandLanguage.select(this@MainActivity, it) },
+                                )
+                                SegmentedActionItem(
+                                    stringResource(R.string.setup_guide), "", null, false,
+                                    { showOnboarding = true }, 0, 1, Symbols.Info,
+                                )
+                            }
+                            IslandTab.Design -> DesignTab(
                                 state = state,
                                 category = page.design,
                                 onCategoryChange = { designCategory = it },
@@ -645,12 +678,6 @@ class MainActivity : ComponentActivity() {
                                     if (state.capture) IslandService.send(this@MainActivity, IslandService.STOP_CAPTURE)
                                     else withAudio { projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
                                 },
-                                onExitLocal = { IslandService.send(this@MainActivity, IslandService.EXTERNAL) },
-                            )
-
-                            IslandTab.Language -> LanguageSettings(
-                                language = IslandLanguage.current(this@MainActivity),
-                                onLanguageSelected = { IslandLanguage.select(this@MainActivity, it) },
                             )
 
                             IslandTab.Debug -> DebugTab(
@@ -674,6 +701,32 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                    if (simple) {
+                        SimpleSettings(destination, dark, state.overlay,
+                            onToggleOverlay = ::toggleOverlay,
+                            onNavigate = {
+                                selectTab(it.tab)
+                                designCategory = it.design
+                            },
+                            onExpressive = { switchMode(false) },
+                            dimensions = listOf(width, height, top),
+                            onDimension = { index, value ->
+                                when (index) {
+                                    0 -> width = value
+                                    1 -> height = value
+                                    else -> top = value
+                                }
+                                position()
+                            },
+                            content = settingsPage,
+                        )
+                    } else {
+                        androidx.activity.compose.BackHandler(enabled = designDetail || selectedTab != IslandTab.Home) {
+                            if (designDetail) backFromDesign() else selectTab(IslandTab.Home)
+                        }
+                        SettingsShell(destination, onSelect = ::selectTab,
+                            onBack = if (designDetail) ::backFromDesign else null, content = settingsPage)
+                    }
                 }
             }
         }
@@ -688,10 +741,7 @@ private fun HomeTab(
     hasOverlay: Boolean,
     onToggleOverlay: (Boolean) -> Unit,
     onOpenFiles: () -> Unit,
-    onOpenDesign: () -> Unit,
-    onOpenConnect: () -> Unit,
-    onOpenDebug: () -> Unit,
-    onOpenGuide: () -> Unit,
+    onExitLocal: () -> Unit,
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -732,7 +782,7 @@ private fun HomeTab(
             }
             HorizontalDivider(color = scheme.outlineVariant)
             if (!hasOverlay && !active) {
-                Button(onClick = { onToggleOverlay(true) }, shapes = ButtonDefaults.shapes(),
+                SettingsPress(PressKind.Button, onClick = { onToggleOverlay(true) }, shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.grant_overlay)) }
             } else {
                 Row(
@@ -740,23 +790,17 @@ private fun HomeTab(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(stringResource(R.string.show_island), Modifier.weight(1f), style = MaterialTheme.typography.titleSmallEmphasized)
-                    Switch(active, onCheckedChange = null)
+                    SettingsSwitch(active)
                 }
             }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        SegmentedActionItem(stringResource(R.string.customize), stringResource(R.string.customize_description), null, false, onOpenDesign, 0, 3, Symbols.GraphicEq)
-        SegmentedActionItem(stringResource(R.string.connect_features), stringResource(R.string.connect_features_description), null, false, onOpenConnect, 1, 3, Symbols.Bluetooth)
-        SegmentedActionItem(stringResource(R.string.try_island), stringResource(R.string.try_island_description), null, false, onOpenDebug, 2, 3, Symbols.PlayArrow)
-    }
     if (!(state.playing || state.local || state.sourcePackage.isNotBlank())) {
-        OutlinedButton(onClick = onOpenFiles, modifier = Modifier.heightIn(min = 48.dp)) {
+        SettingsPress(PressKind.OutlinedButton, onClick = onOpenFiles, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Icon(Symbols.LibraryMusic, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.choose_music_file))
         }
-        TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.setup_guide)) }
         return
     }
 
@@ -882,7 +926,7 @@ private fun HomeTab(
                     ) { Icon(Symbols.Forward10, stringResource(R.string.forward_ten)) }
                 }
 
-                FilledTonalButton(
+                SettingsPress(PressKind.FilledTonalButton,
                     onClick = onOpenFiles,
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -894,7 +938,11 @@ private fun HomeTab(
             }
         }
     }
-    TextButton(onClick = onOpenGuide, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.setup_guide)) }
+    if (state.local) {
+        TextButton(onClick = onExitLocal, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.stop_file_playback))
+        }
+    }
 }
 
 @Composable
@@ -934,47 +982,42 @@ private fun DesignTab(
     onOpenAccessibility: () -> Unit,
 ) {
     when (category) {
-        DesignCategory.General -> return
         DesignCategory.Overview -> {
             SettingsIslandPreview()
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedActionItem(
-                    stringResource(R.string.general), stringResource(R.string.general_description), null, false,
-                    { onCategoryChange(DesignCategory.General) }, 0, 5, Symbols.Smartphone,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SegmentedActionItem(
                     stringResource(R.string.palette), stringResource(palette.label), null, false,
-                    { onCategoryChange(DesignCategory.Appearance) }, 1, 5, Symbols.Album,
+                    { onCategoryChange(DesignCategory.Appearance) }, 0, 4, Symbols.Album,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.typography), stringResource(R.string.typography_description), null, false,
-                    { onCategoryChange(DesignCategory.Typography) }, 2, 5, Symbols.GraphicEq,
+                    stringResource(R.string.typography), "", null, false,
+                    { onCategoryChange(DesignCategory.Typography) }, 1, 4, Symbols.GraphicEq,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.position_and_size), stringResource(R.string.geometry_description), null, false,
-                    { onCategoryChange(DesignCategory.Geometry) }, 3, 5, Symbols.Smartphone,
+                    stringResource(R.string.position_and_size), "", null, false,
+                    { onCategoryChange(DesignCategory.Geometry) }, 2, 4, Symbols.Smartphone,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.display_and_motion), stringResource(R.string.motion_description), null, false,
-                    { onCategoryChange(DesignCategory.Motion) }, 4, 5, Symbols.Layers,
+                    stringResource(R.string.display_and_motion), "", null, false,
+                    { onCategoryChange(DesignCategory.Motion) }, 3, 4, Symbols.Layers,
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsHeading(stringResource(R.string.by_feature), Modifier.padding(bottom = 7.dp))
                 SegmentedActionItem(
-                    stringResource(R.string.music), stringResource(R.string.music_description), null, false,
+                    stringResource(R.string.music), "", null, false,
                     { onCategoryChange(DesignCategory.Music) }, 0, 4, Symbols.MusicNote,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.maps), stringResource(R.string.nav_style_description), null, false,
+                    stringResource(R.string.maps), "", null, false,
                     { onCategoryChange(DesignCategory.Maps) }, 1, 4, Symbols.Layers,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.timer_stopwatch), stringResource(R.string.expanded_height), null, false,
+                    stringResource(R.string.timer_stopwatch), "", null, false,
                     { onCategoryChange(DesignCategory.Clock) }, 2, 4, Symbols.Bolt,
                 )
                 SegmentedActionItem(
-                    stringResource(R.string.payment), stringResource(R.string.payment_background_description), null, false,
+                    stringResource(R.string.payment), "", null, false,
                     { onCategoryChange(DesignCategory.Payment) }, 3, 4, Symbols.CheckCircle,
                 )
             }
@@ -986,6 +1029,7 @@ private fun DesignTab(
             SettingsPalettePicker(palette, dark, onPaletteChange)
             SettingsHeading(stringResource(R.string.settings_appearance))
             SettingsBrightnessPicker(theme, onThemeChange)
+            SettingsStylePanel(prefs)
             return
         }
         DesignCategory.Typography -> {
@@ -993,12 +1037,26 @@ private fun DesignTab(
             return
         }
         DesignCategory.Music -> {
-            AlbumFrameSettingsPanel(state = state, prefs = prefs, reduced = LocalReducedMotion.current)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SegmentedActionItem(
+                    stringResource(R.string.album_frame), "", null, false,
+                    { onCategoryChange(DesignCategory.Album) }, 0, 3, Symbols.Album,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.lyrics_settings), "", null, false,
+                    { onCategoryChange(DesignCategory.Lyrics) }, 1, 3, Symbols.MusicNote,
+                )
+                SegmentedActionItem(
+                    stringResource(R.string.spectrum), "", null, false,
+                    { onCategoryChange(DesignCategory.Spectrum) }, 2, 3, Symbols.GraphicEq,
+                )
+            }
+            return
+        }
+        DesignCategory.Spectrum -> {
             val panels by IslandPanelPreferences.musicPanels.collectAsState()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader(stringResource(R.string.music_accessory_settings))
-                Text(stringResource(R.string.music_accessory_settings_description), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                InfoHeading(stringResource(R.string.music_accessory_settings), stringResource(R.string.music_accessory_settings_description))
                 MusicAccessory.entries.forEach { panel ->
                     val label = when (panel) {
                         MusicAccessory.Output -> R.string.volume_output
@@ -1017,10 +1075,11 @@ private fun DesignTab(
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(stringResource(R.string.spectrum))
-                SpectrumSettingsPanel(prefs)
-            }
+            SpectrumSettingsPanel(prefs)
+            return
+        }
+        DesignCategory.Album -> {
+            AlbumFrameSettingsPanel(state = state, prefs = prefs, reduced = LocalReducedMotion.current)
             ExpressiveToggleTile(
                 title = stringResource(R.string.aurora_background),
                 checked = aurora,
@@ -1029,6 +1088,9 @@ private fun DesignTab(
                 modifier = Modifier.fillMaxWidth(),
                 activeShape = MaterialShapes.Flower.toShape(),
             )
+            return
+        }
+        DesignCategory.Lyrics -> {
             val lyricsEnabled by LyricsPreferences.enabled.collectAsState()
             val lyricsContext = LocalContext.current
             ExpressiveToggleTile(
@@ -1042,31 +1104,16 @@ private fun DesignTab(
             if (lyricsEnabled) {
                 val lyricMode by LyricsPreferences.mode.collectAsState()
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.lyrics_sync_mode), style = MaterialTheme.typography.titleSmall)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        LyricSyncMode.entries.forEachIndexed { index, mode ->
-                            SegmentedButton(
-                                selected = lyricMode == mode,
-                                onClick = { LyricsPreferences.setMode(lyricsContext, mode) },
-                                shape = SegmentedButtonDefaults.itemShape(index, LyricSyncMode.entries.size),
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(if (mode == LyricSyncMode.Line)
-                                    R.string.lyrics_mode_line else R.string.lyrics_mode_word))
-                            }
-                        }
+                    InfoHeading(stringResource(R.string.lyrics_sync_mode), stringResource(R.string.lyrics_mode_hint))
+                    ConnectedChoices(LyricSyncMode.entries, lyricMode, { LyricsPreferences.setMode(lyricsContext, it) }) {
+                        stringResource(if (it == LyricSyncMode.Line) R.string.lyrics_mode_line else R.string.lyrics_mode_word)
                     }
-                    Text(stringResource(R.string.lyrics_mode_hint), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             return
         }
         DesignCategory.Maps -> {
-            NavigationStyleSettingsPanel(
-                prefs = prefs,
-                onPreviewMode = onNavigationPreview,
-            )
+            NavigationPreviewPanel(onNavigationPreview)
             return
         }
         DesignCategory.Clock -> {
@@ -1112,7 +1159,11 @@ private fun DesignTab(
                     }
                 },
             )
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SegmentedSwitchItem(
+                    stringResource(R.string.continuous_corners), "", roundness.continuous,
+                    { prefs.edit().putBoolean(IslandPanelPreferences.Continuous, it).apply() }, 0, 1, Symbols.Smartphone,
+                )
                 SegmentedSliderItem(stringResource(R.string.distance_from_top), top, 0f..100f, onTopChange, 0, 7)
                 SegmentedSliderItem(stringResource(R.string.idle_width), width, 64f..260f, onWidthChange, 1, 7)
                 SegmentedSliderItem(stringResource(R.string.island_height), height, 16f..80f, onHeightChange, 2, 7)
@@ -1159,7 +1210,7 @@ private fun DesignTab(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SegmentedSwitchItem(
                     title = stringResource(R.string.animation_blur),
-                    description = stringResource(R.string.animation_blur_description),
+                    description = "",
                     checked = animationBlur,
                     onCheckedChange = onAnimationBlurChange,
                     index = 0,
@@ -1228,8 +1279,8 @@ private fun ConnectTab(
     onRequestAudio: () -> Unit,
     onRequestNotifications: () -> Unit,
     onToggleCapture: () -> Unit,
-    onExitLocal: () -> Unit,
 ) {
+    LiveSettings()
     if (!hasOverlay) {
         SegmentedActionItem(
             stringResource(R.string.allow_island_overlay), stringResource(R.string.allow_island_overlay_description),
@@ -1242,40 +1293,44 @@ private fun ConnectTab(
             BluetoothPermissionItem(hasBluetooth, onRequestBluetooth)
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsHeading(stringResource(R.string.maps))
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            SegmentedSwitchItem(
-                stringResource(R.string.sync_navigation), stringResource(R.string.sync_navigation_description),
-                mapSync, onMapSyncChange, 0, if (hasListener) 1 else 2, Symbols.Layers,
-            )
-            if (!hasListener) {
-                SegmentedActionItem(
-                    stringResource(R.string.notification_access), stringResource(R.string.read_navigation_notifications),
-                    stringResource(R.string.not_granted), false, onOpenListener, 1, 2, Symbols.NotificationsNone,
-                )
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SegmentedActionItem(
+            stringResource(R.string.notification_access), stringResource(R.string.listener_features),
+            stringResource(if (hasListener) R.string.granted else R.string.not_granted),
+            hasListener, onOpenListener, 0, 2, Symbols.NotificationsNone,
+        )
+        SegmentedSwitchItem(
+            stringResource(R.string.sync_navigation), "",
+            mapSync, onMapSyncChange, 1, 2, Symbols.Layers,
+        )
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsHeading(stringResource(R.string.music))
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            val count = if (state.local) 3 else 2
-            SegmentedActionItem(
-                stringResource(R.string.connect_music_app), stringResource(R.string.show_track_and_playback),
-                if (hasListener) stringResource(R.string.granted) else stringResource(R.string.not_granted), hasListener, onOpenListener, 0, count, Symbols.MusicNote,
-            )
+        SettingsHeading(stringResource(R.string.audio_analysis))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SegmentedActionItem(
                 stringResource(R.string.audio_visualizer), stringResource(R.string.waveform_without_recording),
-                if (hasAudio) stringResource(R.string.granted) else stringResource(R.string.not_granted), hasAudio, onRequestAudio, 1, count, Symbols.GraphicEq,
+                stringResource(if (hasAudio) R.string.granted else R.string.not_granted),
+                hasAudio, onRequestAudio, 0, 2, Symbols.GraphicEq,
             )
-            if (state.local) SegmentedActionItem(stringResource(R.string.stop_file_playback), "", null, false,
-                onExitLocal, 2, count, Symbols.LibraryMusic)
+            SegmentedActionItem(
+                stringResource(if (state.capture) R.string.stop_shared_audio else R.string.use_shared_audio), "", null,
+                state.capture, onToggleCapture, 1, 2, Symbols.Layers,
+            )
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsHeading(stringResource(R.string.nfc_and_payment))
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (hasNfc && nfcReading) {
+                ModalBottomSheet(onDismissRequest = onNfcRead) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(stringResource(R.string.read_nfc_tag), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.hold_tag_near_device))
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        SettingsPress(PressKind.Button, onClick = onNfcRead) { Text(stringResource(R.string.stop_reading_nfc)) }
+                    }
+                }
+            }
             if (hasNfc) SegmentedActionItem(
                 if (nfcReading) stringResource(R.string.stop_reading_nfc) else stringResource(R.string.read_nfc_tag),
                 if (nfcReading) stringResource(R.string.hold_tag_near_device) else "",
@@ -1294,21 +1349,8 @@ private fun ConnectTab(
     )
     if (advanced) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsHeading(stringResource(R.string.audio_analysis))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SegmentedActionItem(
-                    stringResource(R.string.audio_analysis_permission), "", if (hasAudio) stringResource(R.string.granted) else stringResource(R.string.not_granted),
-                    hasAudio, onRequestAudio, 0, 2, Symbols.GraphicEq,
-                )
-                SegmentedActionItem(
-                    if (state.capture) stringResource(R.string.stop_shared_audio) else stringResource(R.string.use_shared_audio), "", null,
-                    state.capture, onToggleCapture, 1, 2, Symbols.Layers,
-                )
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsHeading(stringResource(R.string.other_permissions))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SegmentedActionItem(stringResource(R.string.usage_access), "", if (hasUsageAccess) stringResource(R.string.granted) else stringResource(R.string.not_granted),
                     hasUsageAccess, onOpenUsageAccess, 0, 2, Symbols.Smartphone)
                 SegmentedActionItem(stringResource(R.string.status_notification), "", if (hasNotifications) stringResource(R.string.granted) else stringResource(R.string.not_granted),
@@ -1355,21 +1397,11 @@ private fun DebugTab(
     val scheme = MaterialTheme.colorScheme
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     if (fontScale <= 1.35f) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            DebugCategory.entries.forEachIndexed { index, entry ->
-                SegmentedButton(
-                    selected = category == entry,
-                    onClick = { category = entry },
-                    shape = SegmentedButtonDefaults.itemShape(index, DebugCategory.entries.size),
-                    contentPadding = PaddingValues(horizontal = 5.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(stringResource(entry.label)) }
-            }
-        }
+        ConnectedChoices(DebugCategory.entries, category, { category = it }) { stringResource(it.label) }
     } else {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DebugCategory.entries.forEach { entry ->
-                FilterChip(
+                SettingsChip(
                     selected = category == entry, onClick = { category = entry },
                     label = { Text(stringResource(entry.label)) }, modifier = Modifier.heightIn(min = 48.dp),
                 )
@@ -1410,7 +1442,7 @@ private fun DebugTab(
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         SettingsHeading(stringResource(R.string.bluetooth_connection))
                         val kinds = listOf(BluetoothKind.Earbuds, BluetoothKind.Headphones, BluetoothKind.Speaker)
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             kinds.forEachIndexed { index, kind ->
                                 SegmentedActionItem(
                                     stringResource(kind.labelRes), "", null, false, { onBluetoothDemo(kind) },
@@ -1427,7 +1459,7 @@ private fun DebugTab(
                     }
                 }
                 DebugCategory.Audio -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         SettingsHeading(stringResource(R.string.spectrum_preview), Modifier.padding(bottom = 5.dp))
                         SegmentedActionItem(stringResource(R.string.play_demo), stringResource(R.string.play_demo_description),
                             null, false, onDemo, 0, 2, Symbols.MusicNote)
@@ -1476,7 +1508,7 @@ private fun NfcDemoControls(savedAmount: Long, onTest: (Long) -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { runPreview() }),
         )
-        FilledTonalButton(
+        SettingsPress(PressKind.FilledTonalButton,
             onClick = runPreview, enabled = amount != null, shapes = ButtonDefaults.shapes(),
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.save_amount_show_demo)) }

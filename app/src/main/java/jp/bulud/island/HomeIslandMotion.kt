@@ -23,7 +23,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 internal enum class HomeIslandCue(val label: String, val labelRes: Int = 0) {
-    Idle(""), Music("音楽", R.string.music), Navigation("マップ", R.string.maps), Charging("充電", R.string.charging), Timer("タイマー", R.string.timer),
+    Live("ライブ", R.string.live_island), Idle(""), Music("音楽", R.string.music), Navigation("マップ", R.string.maps), Charging("充電", R.string.charging), Timer("タイマー", R.string.timer),
     Stopwatch("ストップウォッチ", R.string.stopwatch), Call("通話", R.string.call), Payment("決済", R.string.payment), Bluetooth("Bluetooth", R.string.bluetooth);
 
     companion object {
@@ -32,6 +32,7 @@ internal enum class HomeIslandCue(val label: String, val labelRes: Int = 0) {
             if (display.nfc != null) return Payment
             if (display.bluetoothNotice != null) return Bluetooth
             return when (display.activeFeatures().primary(null)) {
+                IslandFeature.Live -> Live
                 IslandFeature.Music -> Music
                 IslandFeature.Navigation -> Navigation
                 IslandFeature.Charging -> Charging
@@ -81,7 +82,7 @@ internal fun HomeIslandMotion(cue: HomeIslandCue, display: IslandState, modifier
         HomeIslandCue.Call -> Symbols.Call
         HomeIslandCue.Payment -> Symbols.CheckCircle
         HomeIslandCue.Bluetooth -> Symbols.Bluetooth
-        HomeIslandCue.Idle -> Symbols.Layers
+        HomeIslandCue.Live, HomeIslandCue.Idle -> Symbols.Layers
     }
     BoxWithConstraints(modifier.height(88.dp).clearAndSetSemantics {}) {
         val unit = minOf(maxWidth * 0.58f, 68.dp)

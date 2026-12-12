@@ -7,6 +7,22 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class LyricsAndGeometrySettingsTest {
+    @Test fun entranceFitsVisiblePartOfCutoutAndTarget() {
+        assertEquals(96, entranceDiameter(96, 112, 120, 400))
+        assertEquals(72, entranceDiameter(96, 72, 120, 400))
+        assertEquals(50, entranceDiameter(96, 112, 50, 400))
+        assertEquals(1, entranceDiameter(96, -1, 50, 400))
+    }
+
+    @Test fun newMotionAndShapeOptionsAreOptIn() {
+        assertFalse(IslandMotionOptions().hasAnyOverride)
+        assertTrue(IslandMotionOptions(separateHeight = true).hasAnyOverride)
+        assertTrue(IslandMotionOptions(perspective = true).hasAnyOverride)
+        assertFalse(resolveIslandRoundness(75f, null, null).continuous)
+        assertEquals(130f, islandPanelRadius(1000f, 600f, 130f, 100f), 0f)
+        assertEquals(65f, islandPanelRadius(1000f, 600f, 130f, 50f), 0f)
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun lineModeUsesIndependentLineTimestampsAndNeverSchedulesWords() {

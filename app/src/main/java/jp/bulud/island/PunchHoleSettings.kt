@@ -7,6 +7,8 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -92,7 +94,17 @@ internal fun PunchHoleSettings(prefs: SharedPreferences, overlayRunning: Boolean
                 (area.bottom / density).roundToInt(),
             )
         }
-        Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = previewDescription }) {
+        val drag = if (!manual) Modifier else Modifier.pointerInput(screen, density) {
+            detectDragGestures { change, delta ->
+                change.consume()
+                val dpPerPixel = screen / ((size.width - 20.dp.toPx()).coerceAtLeast(1f) * density)
+                val limit = (screen / density - width).coerceIn(0f, 360f) / 2f
+                offset = (offset + delta.x * dpPerPixel).coerceIn(-limit, limit)
+                depth = (depth + delta.y * dpPerPixel).coerceIn(8f, 100f)
+                save()
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(104.dp).then(drag).semantics { contentDescription = previewDescription }) {
             drawRoundRect(scheme.surfaceContainerHighest, cornerRadius = CornerRadius(14.dp.toPx()))
             if (area != null && screen > 0) {
                 val scale = (size.width - 20.dp.toPx()) / screen
@@ -105,7 +117,8 @@ internal fun PunchHoleSettings(prefs: SharedPreferences, overlayRunning: Boolean
             }
         }
         if (manual) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(stringResource(R.string.drag_cutout), style = MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SegmentedSliderItem(stringResource(R.string.width), width, 12f..96f, { width = it; save() }, 0, 3)
                 SegmentedSliderItem(stringResource(R.string.depth_from_top), depth, 8f..100f, { depth = it; save() }, 1, 3)
                 SegmentedSliderItem(stringResource(R.string.offset_from_center), offset, -180f..180f, { offset = it; save() }, 2, 3)

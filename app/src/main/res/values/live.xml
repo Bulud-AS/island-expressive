@@ -1,0 +1,42 @@
+<resources>
+  <string name="live_island">Live Island</string>
+  <string-array name="live_ui">
+    <item>Transfer progress, alerts and shortcuts</item>
+    <item>Display priority</item>
+    <item>Exclude apps from Live</item>
+    <item>App shortcuts</item>
+    <item>Earbuds at 20%</item>
+    <item>Back</item>
+    <item>Tap to turn off</item>
+    <item>Action unavailable</item>
+    <item>Notification access required for alerts. Text matching can miss or misclassify alerts. Swipe the compact Island to switch.</item>
+    <item>Selected apps keep the Island visible.</item>
+    <item>Camera permission for torch control</item>
+    <item>Move up</item>
+    <item>Move down</item>
+  </string-array>
+  <string-array name="live_labels">
+    <item>Transfer progress</item>
+    <item>Delivery</item>
+    <item>Sports</item>
+    <item>Audio recording</item>
+    <item>Weather</item>
+    <item>Hotspot</item>
+    <item>Screen recording</item>
+    <item>Finance (hidden details)</item>
+    <item>Flashlight</item>
+    <item>Shortcut</item>
+  </string-array>
+  <string-array name="live_short">
+    <item>File</item>
+    <item>Parcel</item>
+    <item>Score</item>
+    <item>REC</item>
+    <item>Sky</item>
+    <item>Wi-Fi</item>
+    <item>REC</item>
+    <item>Bank</item>
+    <item>Light</item>
+    <item>Apps</item>
+  </string-array>
+</resources>

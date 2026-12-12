@@ -180,7 +180,7 @@ internal object ReleaseUpdates {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val notice = Notification.Builder(context, ReleaseChannel)
-                .setSmallIcon(R.drawable.ic_island)
+                .setSmallIcon(R.drawable.ic_notification_island)
                 .setContentTitle(IslandLanguage.text(context, R.string.release_update_available))
                 .setContentText(IslandLanguage.text(context, R.string.release_update_open, latest.tag))
                 .setContentIntent(open)

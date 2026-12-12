@@ -171,6 +171,7 @@ internal enum class IslandFontSlot(
     val legacyPrefKey: String get() = "island_font_slot_$id"
     fun prefKeyFor(language: FontLanguageScope): String = "island_font_slot_v3_${language.id}_$id"
     val isNavigationSlot: Boolean get() = navigationMode != null
+    val priorityKey: String get() = "island_font_alnum_activity_" + if (isNavigationSlot) "maps" else id
 
     fun defaultConfig(language: FontLanguageScope = FontLanguageScope.English): SlotFontConfig =
         if (language == FontLanguageScope.Japanese) {
@@ -502,7 +503,11 @@ internal data class FontStyleOptions(
     val activeLanguage: FontLanguageScope = FontLanguageScope.English,
     val languageSlots: Map<FontLanguageScope, Map<IslandFontSlot, SlotFontConfig>> = emptyMap(),
     val alphanumericPriority: AlphanumericPriority = AlphanumericPriority.English,
+    val activityPriorities: Map<String, AlphanumericPriority> = emptyMap(),
 ) {
+    fun priorityFor(slot: IslandFontSlot): AlphanumericPriority =
+        activityPriorities[slot.priorityKey] ?: alphanumericPriority
+
     fun configFor(slot: IslandFontSlot, language: FontLanguageScope = activeLanguage): SlotFontConfig {
         val raw = languageSlots[language]?.get(slot) ?: slots[slot] ?: slot.defaultConfig(language)
         if (raw is SlotFontConfig.CustomFile && importedFonts.none { it.id == raw.fontId }) {
@@ -553,6 +558,9 @@ internal data class FontStyleOptions(
                 activeLanguage = activeLanguage,
                 languageSlots = byLang,
                 alphanumericPriority = priority,
+                activityPriorities = IslandFontSlot.entries.map { it.priorityKey }.distinct().mapNotNull { key ->
+                    prefs.getString(key, null)?.let { key to AlphanumericPriority.fromId(it) }
+                }.toMap(),
             )
         }
     }
@@ -689,7 +697,7 @@ internal fun resolveEffectiveSlotFont(
     opticalSizeOverride: Float? = null,
 ): FontFamily {
     val localConfig = options.configFor(slot, language)
-    if (language != FontLanguageScope.English && options.alphanumericPriority == AlphanumericPriority.English) {
+    if (language != FontLanguageScope.English && options.priorityFor(slot) == AlphanumericPriority.English) {
         val englishConfig = options.configFor(slot, FontLanguageScope.English)
         return resolveSlotFontConfig(
             config = englishConfig,
@@ -750,8 +758,8 @@ internal object FontStylePreferences {
         mutable.value = FontStyleOptions.from(shared, FontLanguageScope.resolveActive(context))
     }
 
-    fun setAlphanumericPriority(shared: SharedPreferences, priority: AlphanumericPriority) {
-        shared.edit().putString(FontStyleOptions.KEY_ALNUM_PRIORITY, priority.id).apply()
+    fun setAlphanumericPriority(shared: SharedPreferences, slot: IslandFontSlot, priority: AlphanumericPriority) {
+        shared.edit().putString(slot.priorityKey, priority.id).apply()
         mutable.value = FontStyleOptions.from(shared, currentLang())
     }
 

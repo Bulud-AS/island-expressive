@@ -2,6 +2,9 @@
 
 package jp.bulud.island
 
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+
 import android.os.Build
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
@@ -57,23 +60,45 @@ private fun SettingsTabIcon(tab: IslandTab, selected: Boolean) {
     val spatialSpec = expressiveSpatialSpec<Float>()
     val popScale = remember { Animatable(1f) }
     val popTilt = remember { Animatable(0f) }
+    val wave = remember { Animatable(0f) }
     LaunchedEffect(selected, reduced) {
         if (selected && !reduced) {
             popScale.snapTo(0.90f)
             popTilt.snapTo(if (tab.ordinal % 2 == 0) -7f else 7f)
+            if (tab == IslandTab.Design) launch {
+                wave.snapTo(0f)
+                wave.animateTo(1f, tween(540, easing = LinearEasing))
+            }
             launch { popScale.animateTo(1f, spatialSpec) }
             launch { popTilt.animateTo(0f, spatialSpec) }
         } else {
+            wave.snapTo(0f)
             popScale.snapTo(1f)
             popTilt.snapTo(0f)
         }
+    }
+    if (tab == IslandTab.Design) {
+        val ink = LocalContentColor.current
+        Canvas(Modifier.size(24.dp)) {
+            val t = wave.value
+            val weight = kotlin.math.sin(Math.PI * t).toFloat()
+            for (i in 0..4) {
+                val x = size.width * (i + 1) / 6f
+                val base = when (i) { 2 -> .78f; 1, 3 -> .48f; else -> .24f }
+                val pulse = .5f + .32f * kotlin.math.sin(4 * Math.PI * t - i * 1.3).toFloat()
+                val half = size.height * (base + weight * (pulse - base)) / 2f
+                drawLine(ink, Offset(x, center.y - half), Offset(x, center.y + half),
+                    2.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
+        return
     }
     Icon(
         when (tab) {
             IslandTab.Home -> Symbols.Layers
             IslandTab.Design -> Symbols.GraphicEq
             IslandTab.Connect -> Symbols.Bluetooth
-            IslandTab.Language -> Symbols.Language
+            IslandTab.General -> Symbols.Smartphone
             IslandTab.Debug -> Symbols.Info
         },
         null,
@@ -136,7 +161,15 @@ internal fun SettingsShell(
                     )
                 },
                 bottomBar = {
-                    if (!wide) NavigationBar(containerColor = scheme.surfaceContainer) {
+                    if (!wide && !compactLayout && StyleOption.Floating in LocalStyle.current) {
+                        ExpressiveFloatingDock(
+                            items = IslandTab.entries,
+                            selected = destination.tab,
+                            onSelect = onSelect,
+                            icon = { tab, selected -> SettingsTabIcon(tab, selected) },
+                            labelOf = { stringResource(it.shortLabel) },
+                        )
+                    } else if (!wide) NavigationBar(containerColor = scheme.surfaceContainer) {
                         for (tab in IslandTab.entries) {
                             val isSelected = destination.tab == tab
                             NavigationBarItem(
@@ -347,6 +380,8 @@ private fun ShowcaseIslandContents(style: ShowcaseStyle) {
 @Composable
 internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, horizontal: Float, expandedHeight: Float, roundness: IslandRoundness) {
     val scheme = MaterialTheme.colorScheme
+    val wm = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.view.WindowManager::class.java)
+    val radiusDp = wm.topRadiusPx()?.div(LocalDensity.current.density)
     val previewDescription = stringResource(R.string.geometry_preview)
     Canvas(Modifier.fillMaxWidth().height(115.dp).clip(RoundedCornerShape(26.dp))
         .background(scheme.surfaceContainer).semantics { contentDescription = previewDescription }) {
@@ -357,14 +392,14 @@ internal fun SettingsGeometryPreview(top: Float, width: Float, height: Float, ho
         val y = 8.dp.toPx() + top / 100f * size.height * 0.36f
         val detailH = (expandedHeight / 340f) * size.height * 0.60f
         val compactH = h.coerceAtMost(size.height / 2)
-        drawRoundRect(
-            scheme.primary.copy(alpha = 0.17f), Offset(x, y), Size(w, detailH),
-            CornerRadius(islandPanelRadius(w, detailH, 20.dp.toPx(), roundness.expanded)),
-        )
-        drawRoundRect(
-            scheme.primary, Offset(x, y), Size(w, compactH),
-            CornerRadius(islandPanelRadius(w, compactH, compactH / 2f, roundness.compact)),
-        )
+        fun panel(heightPx: Float, radius: Float, color: Color) {
+            val outline = islandShape(radius, roundness.continuous)
+                .createOutline(Size(w, heightPx), layoutDirection, this)
+            translate(x, y) { drawOutline(outline, color) }
+        }
+        panel(detailH, islandPanelRadius(w, detailH, (radiusDp ?: 24f) * scale, roundness.expanded),
+            scheme.primary.copy(alpha = 0.17f))
+        panel(compactH, islandPanelRadius(w, compactH, compactH / 2f, roundness.compact), scheme.primary)
         drawCircle(scheme.onPrimary, radius = 3.dp.toPx(), center = Offset(size.width / 2, 19.dp.toPx()))
     }
 }
@@ -571,7 +606,7 @@ internal fun SettingsOnboarding(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 val totalItems = 3 + (if (showBluetooth) 1 else 0) + (if (showNotifications) 1 else 0)
                                 var itemIndex = 0
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     SegmentedActionItem(
                                         title = if (hasListener) stringResource(R.string.music_and_maps) else stringResource(R.string.connect_music_and_maps),
                                         subtitle = if (hasListener) stringResource(R.string.music_maps_summary) else stringResource(R.string.grant_notifications_in_settings),
@@ -652,7 +687,7 @@ internal fun SettingsOnboarding(
                                 )
                             }
                             OnboardingAdvancedStep -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     SegmentedSwitchItem(
                                         title = stringResource(R.string.sync_navigation),
                                         description = stringResource(R.string.show_next_turn),

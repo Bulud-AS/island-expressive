@@ -21,6 +21,7 @@ object Symbols {
     val RestartAlt: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_restart_alt)
     val SkipNext: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_skip_next)
     val SkipPrevious: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_skip_previous)
+    val Selected: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_selected)
     val CheckCircle: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_check_circle)
     val ChevronRight: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_chevron_right)
     val ExpandLess: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ms_expand_less)

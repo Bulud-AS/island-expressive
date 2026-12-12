@@ -130,28 +130,6 @@ internal fun FontStyleSettingsPanel(
             options = options,
             onSelect = { selectedLanguageId = it.id },
         )
-        Text(
-            stringResource(R.string.font_alnum_priority_title),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-        )
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            val priorityChoices = listOf(
-                AlphanumericPriority.English to R.string.font_alnum_priority_english,
-                AlphanumericPriority.Local to R.string.font_alnum_priority_local,
-            )
-            priorityChoices.forEachIndexed { index, (choice, labelRes) ->
-                SegmentedButton(
-                    selected = options.alphanumericPriority == choice,
-                    onClick = { FontStylePreferences.setAlphanumericPriority(prefs, choice) },
-                    shape = SegmentedButtonDefaults.itemShape(index, priorityChoices.size),
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Text(stringResource(labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,6 +180,19 @@ internal fun FontStyleSettingsPanel(
                 )
             }
         }
+        Text(
+            stringResource(R.string.font_alnum_priority_title),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+        )
+        ConnectedChoices(
+            listOf(AlphanumericPriority.English, AlphanumericPriority.Local),
+            options.priorityFor(selectedSlot),
+            { FontStylePreferences.setAlphanumericPriority(prefs, selectedSlot, it) },
+        ) {
+            stringResource(if (it == AlphanumericPriority.English) R.string.font_alnum_priority_english else R.string.font_alnum_priority_local)
+        }
     }
 
     Row(
@@ -218,7 +209,7 @@ internal fun FontStyleSettingsPanel(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(8.dp))
-        FilledTonalButton(
+        SettingsPress(PressKind.FilledTonalButton,
             onClick = { FontStylePreferences.applyToAll(prefs, currentConfig, selectedLanguage) },
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.heightIn(min = 48.dp),
@@ -229,10 +220,7 @@ internal fun FontStyleSettingsPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(
-            title = stringResource(R.string.font_presets_title),
-            subtitle = stringResource(R.string.font_presets_subtitle),
-        )
+        SettingsHeading(stringResource(R.string.font_presets_title))
         FontPresetGrid(
             currentConfig = currentConfig,
             language = selectedLanguage,
@@ -288,7 +276,7 @@ internal fun FontStyleSettingsPanel(
             title = stringResource(R.string.font_custom_files_title),
             subtitle = stringResource(R.string.font_custom_files_subtitle),
         )
-        FilledTonalButton(
+        SettingsPress(PressKind.FilledTonalButton,
             onClick = { fontPicker.launch(FontDocumentMimeTypes) },
             enabled = !importing,
             shapes = ButtonDefaults.shapes(),
@@ -330,7 +318,7 @@ internal fun FontStyleSettingsPanel(
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth().selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 options.importedFonts.forEachIndexed { index, entry ->
                     val selected = currentConfig is SlotFontConfig.CustomFile && currentConfig.fontId == entry.id
@@ -757,7 +745,7 @@ private fun FontPresetGrid(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (selected) {
-                                    Icon(Symbols.CheckCircle, null, Modifier.size(18.dp), tint = scheme.primary)
+                                    Icon(Symbols.Selected, null, Modifier.size(18.dp), tint = scheme.primary)
                                 }
                             }
                             Text(
@@ -802,10 +790,10 @@ private fun RobotoFlexAxesEditor(
     var showDetailedAxes by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SectionHeader(
                 title = stringResource(R.string.font_axes_title),
-                subtitle = stringResource(R.string.font_axes_base_subtitle, stringResource(config.basePreset.labelRes)),
+                subtitle = stringResource(config.basePreset.labelRes),
                 trailing = {
                     TextButton(onClick = onResetPreset, enabled = config.isCustomized) {
                         Text(stringResource(R.string.font_reset_preset))
@@ -896,7 +884,7 @@ private fun RobotoFlexAxesEditor(
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = if (showDetailedAxes) segmentedShape(0, 9) else RoundedCornerShape(22.dp),
@@ -938,7 +926,7 @@ private fun RobotoFlexAxesEditor(
                 enter = fadeIn(expressiveEffectsSpec()) + expandVertically(),
                 exit = fadeOut(expressiveEffectsSpec()) + shrinkVertically(),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SegmentedSliderItem(
                         label = stringResource(R.string.font_axis_xopq),
                         value = axes.thickStroke,
@@ -1064,7 +1052,7 @@ private fun ImportedFontRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (selected) {
-                        Icon(Symbols.CheckCircle, null, Modifier.size(16.dp), tint = scheme.primary)
+                        Icon(Symbols.Selected, null, Modifier.size(16.dp), tint = scheme.primary)
                     }
                 }
                 Text(

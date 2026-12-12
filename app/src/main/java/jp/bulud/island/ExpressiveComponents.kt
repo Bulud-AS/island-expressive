@@ -143,6 +143,7 @@ internal fun <T> expressiveEffectsSpec(): FiniteAnimationSpec<T> {
  * Returns a Material 3 Expressive segmented shape for cards in a stacked group:
  * outer corners are generously rounded, inner adjacent corners have tight radius.
  */
+@Composable
 internal fun segmentedShape(
     index: Int,
     count: Int,
@@ -152,9 +153,13 @@ internal fun segmentedShape(
 ): Shape {
     val effectiveOuter = if (pressed) (outerRadius - 4.dp).coerceAtLeast(12.dp) else outerRadius
     val effectiveInner = if (pressed) (innerRadius + 8.dp) else innerRadius
-    if (count <= 1) return RoundedCornerShape(effectiveOuter)
     val top = if (index == 0) effectiveOuter else effectiveInner
     val bottom = if (index == count - 1) effectiveOuter else effectiveInner
+    if (StyleOption.Continuous in LocalStyle.current) {
+        return with(androidx.compose.ui.platform.LocalDensity.current) {
+            ContinuousCorners(top.toPx(), bottom.toPx())
+        }
+    }
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
@@ -165,6 +170,16 @@ internal fun SectionHeader(
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    if (LocalSimple.current) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SimpleHeading(title)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            trailing?.invoke()
+        }
+        return
+    }
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -197,6 +212,10 @@ internal fun StatusPill(
     activeContainer: Color = MaterialTheme.colorScheme.primaryContainer,
     activeContent: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
+    if (LocalSimple.current) {
+        Text(text, modifier, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active) 1f else .6f))
+        return
+    }
     val effectsSpec = expressiveEffectsSpec<Color>()
     val spatialSpec = expressiveSpatialSpec<Dp>()
     val container by animateColorAsState(
@@ -240,6 +259,10 @@ internal fun SegmentedSurface(
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable () -> Unit,
 ) {
+    if (LocalSimple.current) {
+        Box(modifier) { content() }
+        return
+    }
     val spatialSpec = expressiveSpatialSpec<Dp>()
     val effectsSpec = expressiveEffectsSpec<Color>()
     val outer by animateDpAsState(
@@ -331,6 +354,10 @@ internal fun SegmentedSwitchItem(
     count: Int,
     icon: ImageVector? = null,
 ) {
+    if (LocalSimple.current) {
+        SimpleToggle(title, description, checked, onCheckedChange, Modifier.revealLine(index))
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     SegmentedSurface(index, count, pressed = pressed) {
@@ -351,10 +378,7 @@ internal fun SegmentedSwitchItem(
                     Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-            )
+            SettingsSwitch(checked)
         }
     }
 }
@@ -373,6 +397,10 @@ internal fun SegmentedActionItem(
     iconContainerColor: Color? = null,
     iconContentColor: Color? = null,
 ) {
+    if (LocalSimple.current) {
+        SimpleLine(title, subtitle, Modifier.revealLine(index).clickable(onClick = onClick), value = badge ?: "↗")
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val spatialSpec = expressiveSpatialSpec<Dp>()
@@ -459,6 +487,10 @@ internal fun SegmentedSliderItem(
     enabled: Boolean = true,
     supportingText: String? = null,
 ) {
+    if (LocalSimple.current) {
+        SimpleScale(label, value, range, onValueChange, valueLabel, supportingText, enabled, index)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val contentAlpha = if (enabled) 1f else 0.62f
     SegmentedSurface(index, count) {
@@ -520,6 +552,10 @@ internal fun ExpressiveToggleTile(
     modifier: Modifier = Modifier,
     activeShape: Shape = MaterialShapes.Cookie9Sided.toShape(),
 ) {
+    if (LocalSimple.current) {
+        SimpleToggle(title, "", checked, onCheckedChange, modifier)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -553,7 +589,7 @@ internal fun ExpressiveToggleTile(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(corner),
+        shape = segmentedShape(0, 1, corner),
         color = container,
         contentColor = content,
     ) {
@@ -603,6 +639,10 @@ internal fun ExpressiveStatusTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSimple.current) {
+        SimpleLine(title, null, modifier.clickable(onClick = onClick), checked = positive)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -632,7 +672,7 @@ internal fun ExpressiveStatusTile(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(corner),
+        shape = segmentedShape(0, 1, corner),
         color = container,
         contentColor = content,
     ) {
@@ -683,8 +723,8 @@ internal fun <T> ExpressiveFloatingDock(
     items: List<T>,
     selected: T,
     onSelect: (T) -> Unit,
-    iconOf: @Composable (T) -> ImageVector,
-    labelOf: (T) -> String,
+    icon: @Composable (T, Boolean) -> Unit,
+    labelOf: @Composable (T) -> String,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -730,7 +770,7 @@ internal fun <T> ExpressiveFloatingDock(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                     ) {
-                        Icon(iconOf(item), null, Modifier.size(20.dp), tint = pillFg)
+                        androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides pillFg) { icon(item, isSelected) }
                         Text(
                             labelOf(item),
                             style = if (isSelected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,

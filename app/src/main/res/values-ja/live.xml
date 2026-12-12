@@ -1,0 +1,42 @@
+<resources>
+  <string name="live_island">ライブ Island</string>
+  <string-array name="live_ui">
+    <item>転送状況・通知・ショートカット</item>
+    <item>Islandの表示優先順位</item>
+    <item>ライブ通知から除外するアプリ</item>
+    <item>アプリショートカット</item>
+    <item>イヤホン残量が20%以下になったら通知</item>
+    <item>戻る</item>
+    <item>タップで消灯</item>
+    <item>操作できませんでした</item>
+    <item>通知の表示には通知アクセスが必要です。文面から判定するため、誤検出や見逃しがあります。縮小時は左右スワイプでIslandを切り替えられます。</item>
+    <item>選択するとIslandが常時表示されます。</item>
+    <item>消灯操作にカメラ権限を使用します。</item>
+    <item>上へ</item>
+    <item>下へ</item>
+  </string-array>
+  <string-array name="live_labels">
+    <item>ダウンロード・転送</item>
+    <item>配送状況</item>
+    <item>スポーツ速報</item>
+    <item>録音</item>
+    <item>天気</item>
+    <item>テザリング</item>
+    <item>画面録画</item>
+    <item>金融通知（本文非表示）</item>
+    <item>ライト</item>
+    <item>アプリ</item>
+  </string-array>
+  <string-array name="live_short">
+    <item>転送</item>
+    <item>配送</item>
+    <item>試合</item>
+    <item>録音</item>
+    <item>天気</item>
+    <item>共有</item>
+    <item>録画</item>
+    <item>金融</item>
+    <item>点灯</item>
+    <item>アプリ</item>
+  </string-array>
+</resources>

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -99,6 +98,10 @@ internal fun SettingsPalettePicker(
     dark: Boolean,
     onSelect: (SettingsPalette) -> Unit,
 ) {
+    if (LocalSimple.current) {
+        SimpleOptions(SettingsPalette.available(), palette, onSelect) { stringResource(it.label) }
+        return
+    }
     val context = LocalContext.current
     val fontScale = LocalDensity.current.fontScale
     val selectedColors = MaterialTheme.colorScheme
@@ -106,10 +109,10 @@ internal fun SettingsPalettePicker(
         val columns = if (maxWidth >= 390.dp && fontScale <= 1.25f) 3 else if (maxWidth >= 240.dp && fontScale <= 1.6f) 2 else 1
         Column(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             for (row in SettingsPalette.available().chunked(columns)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (option in row) {
                         val colors = settingsColorScheme(context, option, dark)
                         val selected = option == palette
@@ -119,7 +122,7 @@ internal fun SettingsPalettePicker(
                             expressiveEffectsSpec<Color>(), label = "paletteSelection",
                         )
                         Column(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(radius)).background(background)
+                            modifier = Modifier.weight(1f).clip(segmentedShape(0, 1, radius)).background(background)
                                 .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
                                 .heightIn(min = 72.dp).padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -133,7 +136,7 @@ internal fun SettingsPalettePicker(
                                     Box(Modifier.size(18.dp).background(colors.primary, CircleShape))
                                     Box(Modifier.size(18.dp).background(colors.primaryContainer, CircleShape))
                                 }
-                                if (selected) Icon(Symbols.CheckCircle, null, Modifier.size(18.dp), tint = selectedColors.primary)
+                                if (selected) Icon(Symbols.Selected, null, Modifier.size(18.dp), tint = selectedColors.primary)
                             }
                             Text(stringResource(option.label), style = MaterialTheme.typography.labelLarge, color = selectedColors.onSurface)
                         }
@@ -147,20 +150,15 @@ internal fun SettingsPalettePicker(
 
 @Composable
 internal fun SettingsBrightnessPicker(theme: SettingsTheme, onChange: (SettingsTheme) -> Unit) {
+    if (LocalSimple.current) {
+        SimpleOptions(SettingsTheme.entries, theme, onChange) { stringResource(it.label) }
+        return
+    }
     val fontScale = LocalDensity.current.fontScale
     if (fontScale <= 1.25f) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SettingsTheme.entries.forEachIndexed { index, option ->
-                SegmentedButton(
-                    selected = theme == option, onClick = { onChange(option) },
-                    shape = SegmentedButtonDefaults.itemShape(index, SettingsTheme.entries.size),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                ) { Text(stringResource(option.label)) }
-            }
-        }
+        ConnectedChoices(SettingsTheme.entries, theme, onChange) { stringResource(it.label) }
     } else {
-        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SettingsTheme.entries.forEachIndexed { index, option ->
                 val selected = theme == option
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = segmentedShape(index, SettingsTheme.entries.size)) {
@@ -181,5 +179,9 @@ internal fun SettingsBrightnessPicker(theme: SettingsTheme, onChange: (SettingsT
 
 @Composable
 internal fun SettingsHeading(text: String, modifier: Modifier = Modifier) {
+    if (LocalSimple.current) {
+        SimpleHeading(text, modifier)
+        return
+    }
     Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMediumEmphasized)
 }

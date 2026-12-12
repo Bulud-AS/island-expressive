@@ -2,7 +2,6 @@
 package jp.bulud.island
 
 import android.content.SharedPreferences
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -17,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,7 +58,6 @@ import kotlin.math.roundToInt
 
 private const val SquareMinY = -0.45f
 private const val SquareMaxY = 1.55f
-private val MotionPillFill = Color(0xFF15151C)
 
 @Composable
 internal fun MotionEasingSettingsPanel(
@@ -91,6 +89,7 @@ internal fun MotionEasingSettingsPanel(
                     TextButton(
                         onClick = {
                             previousConfig = currentConfig
+                            selectedSlotId = IslandMotionSlot.IslandOpen.id
                             IslandMotionPreferences.resetDefaults(prefs)
                             replayTrigger++
                         },
@@ -100,6 +99,23 @@ internal fun MotionEasingSettingsPanel(
                     }
                 },
             )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SegmentedSwitchItem(
+                    stringResource(R.string.drop_in), "", options.dropIn,
+                    { prefs.edit().putBoolean("island_motion_drop_in", it).apply() }, 0, 3, Symbols.Layers,
+                )
+                SegmentedSwitchItem(
+                    stringResource(R.string.motion_perspective), "", options.perspective,
+                    { prefs.edit().putBoolean("island_motion_perspective", it).apply() }, 1, 3, Symbols.Smartphone,
+                )
+                SegmentedSwitchItem(
+                    stringResource(R.string.separate_height), "", options.separateHeight,
+                    {
+                        if (!it) selectedSlotId = IslandMotionSlot.IslandOpen.id
+                        prefs.edit().putBoolean("island_motion_separate_height", it).apply()
+                    }, 2, 3, Symbols.Smartphone,
+                )
+            }
             MotionSlotStrip(
                 selected = selectedSlot,
                 options = options,
@@ -112,6 +128,7 @@ internal fun MotionEasingSettingsPanel(
 
         // 2. Unified Mobile Curve Editor Card (Live Island + Linear Race + 1:1 Square Touch Canvas + Presets)
         MobileCurveEditorCard(
+            prefs = prefs,
             config = currentConfig,
             previousConfig = previousConfig,
             slot = selectedSlot,
@@ -198,6 +215,7 @@ internal fun MotionEasingSettingsPanel(
 
 @Composable
 private fun MobileCurveEditorCard(
+    prefs: SharedPreferences,
     config: MotionCurveConfig,
     previousConfig: MotionCurveConfig?,
     slot: IslandMotionSlot,
@@ -210,7 +228,6 @@ private fun MobileCurveEditorCard(
     onApplyToAll: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val view = LocalView.current
     val timeProgress = remember { Animatable(0f) }
     val pillProgress = remember { Animatable(0f) }
     var activeHandle by remember { mutableIntStateOf(0) } // 0 = idle, 1 = P1 / SpringPeak, 2 = P2
@@ -221,15 +238,34 @@ private fun MobileCurveEditorCard(
     val displayed: MotionCurveConfig = if (activeHandle != 0) draftConfig else config
     val displayedState by rememberUpdatedState(displayed)
     val onCommitState by rememberUpdatedState(onCommit)
-    val isClosing = slot == IslandMotionSlot.IslandClose
+    val isClosing = slot == IslandMotionSlot.IslandClose || slot == IslandMotionSlot.CloseHeight
+    val editingHeight = slot == IslandMotionSlot.OpenHeight || slot == IslandMotionSlot.CloseHeight
+    val options by IslandMotionPreferences.options.collectAsState()
+    val otherProgress = remember { Animatable(0f) }
+    val otherSlot = when (slot) {
+        IslandMotionSlot.OpenHeight -> IslandMotionSlot.IslandOpen
+        IslandMotionSlot.CloseHeight -> IslandMotionSlot.IslandClose
+        IslandMotionSlot.IslandOpen -> IslandMotionSlot.OpenHeight
+        IslandMotionSlot.IslandClose -> IslandMotionSlot.CloseHeight
+        else -> null
+    }
+    val otherCurve = otherSlot?.takeIf { options.separateHeight }?.let { options.configFor(it) }
+    val duration = when {
+        isClosing -> 240
+        slot == IslandMotionSlot.ActivityTransition -> 260
+        slot == IslandMotionSlot.ControlsAndShapes -> 280
+        else -> 300
+    }
+    val still = reduced || LocalReducedMotion.current
 
     // Continuously loop preview while dragging so the user immediately sees the live motion,
     // and play cleanly once when settled or tapped to replay.
-    LaunchedEffect(config, replayTrigger, reduced, activeHandle != 0, isClosing) {
+    LaunchedEffect(config, replayTrigger, still, activeHandle != 0, slot, otherCurve) {
         val dragging = activeHandle != 0
         val startVal = if (isClosing) 1f else 0f
         val endVal = if (isClosing) 0f else 1f
-        if (reduced) {
+        if (still) {
+            otherProgress.snapTo(endVal)
             timeProgress.snapTo(1f)
             pillProgress.snapTo(endVal)
             return@LaunchedEffect
@@ -237,15 +273,20 @@ private fun MobileCurveEditorCard(
         suspend fun playOnce(curve: MotionCurveConfig) {
             timeProgress.snapTo(0f)
             pillProgress.snapTo(startVal)
+            otherProgress.snapTo(startVal)
             val graphDurationMs = when (curve) {
-                is MotionCurveConfig.Bezier -> (420f * curve.durationScale).roundToInt().coerceIn(180, 1200)
+                is MotionCurveConfig.Bezier -> (duration * curve.durationScale).roundToInt().coerceIn(80, 1200)
                 is MotionCurveConfig.SpringPhysics -> 680
             }
             val animJob = launch {
-                pillProgress.animateTo(endVal, curve.toSpatialSpec(baseDurationMs = 340, reduced = false))
+                pillProgress.animateTo(endVal, curve.toSpatialSpec(baseDurationMs = duration, reduced = false))
+            }
+            val otherJob = otherCurve?.let { other ->
+                launch { otherProgress.animateTo(endVal, other.toSpatialSpec(baseDurationMs = duration)) }
             }
             timeProgress.animateTo(1f, tween(durationMillis = graphDurationMs, easing = { it }))
             animJob.join()
+            otherJob?.join()
         }
         if (dragging) {
             while (true) {
@@ -253,7 +294,10 @@ private fun MobileCurveEditorCard(
                 delay(260)
             }
         } else {
-            delay(60)
+            pillProgress.snapTo(startVal)
+            otherProgress.snapTo(startVal)
+            timeProgress.snapTo(0f)
+            delay(120)
             playOnce(config)
         }
     }
@@ -284,38 +328,12 @@ private fun MobileCurveEditorCard(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val p = pillProgress.value
-                    val pillWidth = (100f + 130f * p).coerceIn(70f, 268f)
-                    val pillHeight = (26f + 30f * p).coerceIn(20f, 64f)
-                    val pillCorner = (pillHeight / 2f).coerceIn(12f, 26.dp.value)
-                    Box(
-                        modifier = Modifier
-                            .width(pillWidth.dp)
-                            .height(pillHeight.dp)
-                            .clip(RoundedCornerShape(pillCorner.dp))
-                            .background(MotionPillFill),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(13.dp).background(scheme.primary, CircleShape))
-                            Box(Modifier.size(7.dp).background(Color.Black, CircleShape))
-                            Box(
-                                Modifier
-                                    .width((16f + 34f * p.coerceIn(0f, 1f)).dp)
-                                    .height(5.dp)
-                                    .background(scheme.tertiary.copy(alpha = 0.85f), CircleShape),
-                            )
-                        }
-                    }
-                }
+                MotionIslandPreview(
+                    prefs = prefs, slot = slot, reduced = still,
+                    progress = { pillProgress.value },
+                    otherProgress = { if (otherCurve == null) pillProgress.value else otherProgress.value },
+                    editingHeight = editingHeight,
+                )
                 // cubic-bezier.com style comparison race: Your curve dot vs Linear ghost dot
                 Canvas(Modifier.fillMaxWidth().height(16.dp)) {
                     val pad = 8.dp.toPx()
@@ -348,7 +366,7 @@ private fun MobileCurveEditorCard(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val isSpring = displayed is MotionCurveConfig.SpringPhysics
-                    FilterChip(
+                    SettingsChip(
                         selected = !isSpring,
                         onClick = {
                             if (isSpring) onSelectPreset(IslandMotionPreset.Standard)
@@ -356,7 +374,7 @@ private fun MobileCurveEditorCard(
                         label = { Text(stringResource(R.string.motion_mode_bezier)) },
                         modifier = Modifier.heightIn(min = 40.dp),
                     )
-                    FilterChip(
+                    SettingsChip(
                         selected = isSpring,
                         onClick = {
                             if (!isSpring) onSelectPreset(IslandMotionPreset.SpringExpressive)
@@ -390,7 +408,10 @@ private fun MobileCurveEditorCard(
                         .background(scheme.surfaceContainerHighest.copy(alpha = 0.55f))
                         .pointerInput(Unit) {
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                // Leave ordinary swipes to the surrounding settings scroll view.
+                                val first = awaitFirstDown()
+                                val down = awaitLongPressOrCancellation(first.id) ?: return@awaitEachGesture
+                                if (down.id != first.id || currentEvent.changes.size != 1) return@awaitEachGesture
                                 val cur = displayedState
                                 val pad = 26.dp.toPx()
                                 val plotSide = (size.width - pad * 2f).coerceAtLeast(1f)
@@ -410,29 +431,18 @@ private fun MobileCurveEditorCard(
                                         val d2 = hypot((down.position.x - p2.x).toDouble(), (down.position.y - p2.y).toDouble())
                                         grabbed = if (d1 <= d2) 1 else 2
                                         val targetScreen = if (grabbed == 1) p1 else p2
-                                        val rawOffset = down.position - targetScreen
-                                        val maxOffset = 12.dp.toPx()
-                                        val dist = hypot(rawOffset.x.toDouble(), rawOffset.y.toDouble()).toFloat()
-                                        grabOffset = if (dist > maxOffset && dist > 0f) {
-                                            Offset(rawOffset.x / dist * maxOffset, rawOffset.y / dist * maxOffset)
-                                        } else rawOffset
+                                        grabOffset = down.position - targetScreen
                                     }
                                     is MotionCurveConfig.SpringPhysics -> {
                                         grabbed = 1
                                         val sx = ((1200f - cur.stiffness) / (1200f - 140f)).coerceIn(0f, 1f)
                                         val sy = ((1.00f - cur.dampingRatio) / (1.00f - 0.36f)).coerceIn(0f, 1f)
                                         val knob = toScreen(0.15f + sx * 0.70f, 0.20f + sy * 0.95f)
-                                        val rawOffset = down.position - knob
-                                        val maxOffset = 12.dp.toPx()
-                                        val dist = hypot(rawOffset.x.toDouble(), rawOffset.y.toDouble()).toFloat()
-                                        grabOffset = if (dist > maxOffset && dist > 0f) {
-                                            Offset(rawOffset.x / dist * maxOffset, rawOffset.y / dist * maxOffset)
-                                        } else rawOffset
+                                        grabOffset = down.position - knob
                                     }
                                 }
+                                draftConfig = cur
                                 activeHandle = grabbed
-                                down.consume()
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 
                                 var latest = cur
                                 fun applyFinger(pos: Offset) {
@@ -459,20 +469,24 @@ private fun MobileCurveEditorCard(
                                     }
                                     draftConfig = latest
                                 }
-                                applyFinger(down.position)
-
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
+                                var moved = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.singleOrNull() ?: break
+                                        if (change.id != down.id || change.isConsumed) break
                                         change.consume()
-                                        break
+                                        if (!change.pressed) {
+                                            if (moved && latest != cur) onCommitState(latest)
+                                            break
+                                        }
+                                        if (!moved && (change.position - down.position).getDistance() <= viewConfiguration.touchSlop) continue
+                                        moved = true
+                                        applyFinger(change.position)
                                     }
-                                    applyFinger(change.position)
-                                    change.consume()
+                                } finally {
+                                    activeHandle = 0
                                 }
-                                onCommitState(latest)
-                                activeHandle = 0
                             }
                         },
                 ) {
@@ -733,7 +747,7 @@ private fun MobileCurveEditorCard(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                FilledTonalButton(
+                SettingsPress(PressKind.FilledTonalButton,
                     onClick = onApplyToAll,
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.heightIn(min = 44.dp),
@@ -761,6 +775,7 @@ private fun MotionSlotStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (slot in IslandMotionSlot.entries) {
+            if (!options.separateHeight && (slot == IslandMotionSlot.OpenHeight || slot == IslandMotionSlot.CloseHeight)) continue
             val isSelected = slot == selected
             val customized = options.isSlotCustomized(slot)
             val radius by animateDpAsState(if (isSelected) 22.dp else 13.dp, expressiveSpatialSpec<Dp>(), label = "motionSlotShape")
@@ -807,7 +822,7 @@ private fun MotionParameterEditor(
     onUpdate: (MotionCurveConfig) -> Unit,
     onResetPreset: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.End,

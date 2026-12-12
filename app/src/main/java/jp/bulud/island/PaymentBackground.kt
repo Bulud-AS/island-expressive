@@ -303,7 +303,7 @@ internal fun PaymentBackgroundSettings(
             },
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SegmentedSurface(index = 0, count = itemCount) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(14.dp).selectableGroup(),
@@ -439,7 +439,7 @@ internal fun PaymentBackgroundSettings(
             )
         }
 
-        FilledTonalButton(
+        SettingsPress(PressKind.FilledTonalButton,
             onClick = onPreview,
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
