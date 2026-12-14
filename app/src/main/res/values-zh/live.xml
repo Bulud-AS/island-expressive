@@ -1,4 +1,5 @@
 <resources>
+  <string name="live_show_text">显示%1$s的通知正文</string>
   <string name="live_island">实时岛</string>
   <string-array name="live_ui">
     <item>传输进度、通知和快捷方式</item>

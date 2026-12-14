@@ -148,6 +148,14 @@ private fun Context.activate(item: LiveItem, error: String) {
                                         revision++
                                     }
                                 }, index, kinds.size + 1)
+                            if (checked && kind != null && kind.supportsText) {
+                                val showText = remember(revision, kind.textKey) { prefs.getBoolean(kind.textKey, false) }
+                                SegmentedSwitchItem(stringResource(R.string.live_show_text, labels[kind.ordinal]),
+                                    "", showText, { on ->
+                                        prefs.edit().putBoolean(kind.textKey, on).apply()
+                                        revision++
+                                    }, 0, 1)
+                            }
                         }
                     }
                     1 -> {
@@ -175,11 +183,19 @@ private fun Context.activate(item: LiveItem, error: String) {
                     else -> {
                         val pref = if (page == 2) "live_block" else "tools_apps"
                         val selected = remember(revision) { prefs.getStringSet(pref, emptySet()).orEmpty() }
-                        val apps by produceState<List<Pair<String, String>>?>(null, ctx) {
+                        val blocking = page == 2
+                        val apps by produceState<List<Pair<String, String>>?>(null, ctx, blocking) {
                             value = withContext(Dispatchers.IO) {
                                 val pm = ctx.packageManager
-                                pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                                val candidates = if (blocking) {
+                                    val visible = pm.getInstalledApplications(0).associate { it.packageName to it.loadLabel(pm).toString() }
+                                    val sources = IslandBus.state.value.live.map { it.source } + selected
+                                    (sources.associateWith { it } + visible).toList()
+                                } else {
+                                    pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                                        .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                                }
+                                candidates
                                     .filter { it.first != ctx.packageName }.distinctBy { it.first }.sortedBy { it.second }
                             }
                         }

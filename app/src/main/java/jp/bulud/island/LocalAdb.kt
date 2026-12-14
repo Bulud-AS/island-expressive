@@ -272,7 +272,7 @@ internal object LocalAdb {
         if (!isPaired(appContext) || isManuallyDisconnected(appContext) || StatusBarControl.hasStatusBarSyncBridge) return
         if (mutable.value.busy || operation.isLocked || autoConnectJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastAutoConnectAt < 10_000L) return
+        if (lastAutoConnectAt != 0L && now - lastAutoConnectAt < 10_000L) return
         lastAutoConnectAt = now
         autoConnectJob = scope.launch {
             if (!isWifiConnected(appContext)) return@launch
@@ -281,7 +281,7 @@ internal object LocalAdb {
             if (wirelessEnabled(appContext) == false) return@launch
             if (!wasWirelessOn) delay(700)
             operation.withLock {
-                if (StatusBarControl.hasStatusBarSyncBridge) return@withLock
+                if (StatusBarControl.hasStatusBarSyncBridge || isManuallyDisconnected(appContext) || !isPaired(appContext)) return@withLock
                 mutable.value = mutable.value.copy(busy = true, paired = true, message = IslandLanguage.text(appContext, R.string.adb_auto_connecting), errorType = "", complete = false)
                 try {
                     startBridge(appContext, null, 12000)

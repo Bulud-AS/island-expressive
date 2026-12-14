@@ -1,13 +1,13 @@
 package jp.bulud.island
 
 internal enum class IslandFeature(val label: String, val labelRes: Int, val clock: ClockKind? = null) {
-    Live("ライブ", R.string.live_island),
     Charging("充電", R.string.charging),
     Navigation("マップ", R.string.maps),
     Timer("タイマー", R.string.timer, ClockKind.Timer),
     Call("通話", R.string.call),
     Music("音楽", R.string.music),
     Stopwatch("ストップウォッチ", R.string.stopwatch, ClockKind.Stopwatch),
+    Live("ライブ", R.string.live_island),
 }
 
 internal data class IslandFeatures(

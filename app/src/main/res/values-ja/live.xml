@@ -1,4 +1,5 @@
 <resources>
+  <string name="live_show_text">%1$sの通知本文を表示</string>
   <string name="live_island">ライブ Island</string>
   <string-array name="live_ui">
     <item>転送状況・通知・ショートカット</item>

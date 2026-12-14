@@ -9,7 +9,7 @@
 **Island Expressive** は、Android 向けのインタラクティブな Material 3 Expressive ステータス Island アプリです。ランチャーを置き換えることなく、カメラパンチホール周辺に音楽操作・音声スペクトラム・ナビ案内・タイマー・通話・システム通知をまとめて表示します。
 
 - **Stable / 安定版:** `1.2.3`
-- **Pre-release / ベータ版:** `1.3-Beta-1`
+- **Pre-release / ベータ版:** `1.3-Beta-2`
 - **Supported Android versions / 対応 Android:** Android 10 (API 29) and later (targeting Android 16 / API 36)
 - **Languages / 対応言語:** Follow device, 日本語 (Japanese), English, 简体中文 (Simplified Chinese), Español (Spanish)
 
@@ -17,6 +17,12 @@
 > 動作は Android バージョン、端末メーカー（MagicOS / Motorola 等）、および各元アプリが公開する通知・メディア情報によって異なる場合があります。
 
 ---
+
+## What's New in v1.3 Beta-2
+
+- Improved Apple Music seek verification and reconnection after a reboot. Please test the seek bar and ±10 second controls on your device.
+- Live Island hides notification text by default. Enable it per category. Finance text stays hidden. Progress, temperatures and scores can still appear.
+- More notification sources can be excluded. Default priority now matches the display order, and shortcuts are removed when apps are uninstalled.
 
 ## What's New in v1.3 Beta-1
 

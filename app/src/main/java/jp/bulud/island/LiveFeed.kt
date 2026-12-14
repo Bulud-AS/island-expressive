@@ -3,6 +3,9 @@ package jp.bulud.island
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.hardware.camera2.CameraManager
 import android.os.Handler
@@ -13,6 +16,8 @@ enum class LiveKind(val mark: String) {
     Transfer("↓"), Delivery("▣"), Sports("⚑"), Recorder("●"), Weather("☀"),
     Hotspot("◎"), Screen("◉"), Finance("¥"), Torch("ϟ"), Shortcut("↗");
     val key get() = "live_$name"
+    val textKey get() = "live_text_$name"
+    val supportsText get() = this != Finance && this != Torch && this != Shortcut
 }
 
 data class LiveItem(
@@ -35,6 +40,16 @@ private val rules = listOf(
 private val financial = Regex("銀行|証券|カード利用|お支払い|入出金|決済|株価|口座|bank|payment|transaction|stock price|金融|支付|tarjeta|pago")
 private val temperature = Regex("[-+]?\\d{1,3}°[cf]?", RegexOption.IGNORE_CASE)
 private val score = Regex("\\b\\d{1,3}\\s*[-–:]\\s*\\d{1,3}\\b")
+
+internal fun LiveKind.displayText(body: String, showText: Boolean): String {
+    if (!supportsText) return ""
+    val reading = when (this) {
+        LiveKind.Weather -> temperature.find(body)?.value
+        LiveKind.Sports -> score.find(body)?.value
+        else -> null
+    }
+    return reading ?: if (showText) body.take(120) else ""
+}
 
 internal class LiveFeed(private val listener: MusicListener) : SharedPreferences.OnSharedPreferenceChangeListener {
     private val prefs = listener.getSharedPreferences("island", 0)
@@ -107,13 +122,8 @@ internal class LiveFeed(private val listener: MusicListener) : SharedPreferences
         if (kind in listOf(LiveKind.Screen, LiveKind.Recorder, LiveKind.Hotspot) && !sbn.isOngoing) return null
         val percent = if (kind == LiveKind.Transfer && max > 0 && !indeterminate)
             (value * 100L / max).toInt().coerceIn(0, 100) else null
-        val text = when (kind) {
-            LiveKind.Finance -> ""
-            LiveKind.Weather -> temperature.find(body)?.value ?: body
-            LiveKind.Sports -> score.find(body)?.value ?: body
-            else -> body
-        }
-        return LiveItem(kind, pkg, text.take(120), percent, n.contentIntent)
+        val text = kind.displayText(body, prefs.getBoolean(kind.textKey, false))
+        return LiveItem(kind, pkg, text, percent, n.contentIntent)
     }
 
     private fun Notification.isGroupSummaryCompat() = flags and Notification.FLAG_GROUP_SUMMARY != 0
@@ -124,8 +134,25 @@ internal class LiveTools(private val context: Context) : SharedPreferences.OnSha
     private val cameras = context.getSystemService(CameraManager::class.java)
     private var callback: CameraManager.TorchCallback? = null
     private val lit = mutableSetOf<String>()
+    private val packages = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            val selected = prefs.getStringSet("tools_apps", emptySet()).orEmpty()
+            if (pkg !in selected) return
+            if (intent.action == Intent.ACTION_PACKAGE_REMOVED) {
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+                prefs.edit().putStringSet("tools_apps", selected - pkg).apply()
+            } else publish()
+        }
+    }
 
     fun start() {
+        context.registerReceiver(packages, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        })
         prefs.registerOnSharedPreferenceChangeListener(this)
         refresh()
     }
@@ -170,6 +197,7 @@ internal class LiveTools(private val context: Context) : SharedPreferences.OnSha
     }
 
     fun stop() {
+        context.unregisterReceiver(packages)
         prefs.unregisterOnSharedPreferenceChangeListener(this)
         unregister()
         IslandBus.update { it.copy(tools = emptyList()) }

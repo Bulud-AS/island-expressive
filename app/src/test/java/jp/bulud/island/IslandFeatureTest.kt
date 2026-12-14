@@ -6,6 +6,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandFeatureTest {
+    @Test
+    fun defaultSettingsOrderMatchesMusicWithLiveActivity() {
+        val state = IslandState(playing = true, live = listOf(LiveItem(LiveKind.Transfer, "test")))
+        val active = state.activeFeatures().regular
+        assertEquals(listOf(IslandFeature.Music, IslandFeature.Live), active)
+        assertEquals(active, IslandFeature.values().filter { it in active })
+        assertEquals(active.reversed(), state.copy(priority = listOf("Live", "Music")).activeFeatures().regular)
+    }
+
+    @Test
+    fun notificationTextRequiresOptInAndFinanceAlwaysStaysHidden() {
+        assertEquals("", LiveKind.Delivery.displayText("private", false))
+        assertEquals("private", LiveKind.Delivery.displayText("private", true))
+        assertEquals("", LiveKind.Finance.displayText("private", true))
+        assertEquals("", LiveKind.Weather.displayText("forecast private", false))
+        assertEquals("12°C", LiveKind.Weather.displayText("private 12°C", false))
+        assertEquals("2-1", LiveKind.Sports.displayText("private 2-1", false))
+    }
+
     private val timer = ClockActivity(ClockKind.Timer, "timer", true, 195_000L, 1_000L)
     private val active = IslandFeatures(
         listOf(IslandFeature.Navigation, IslandFeature.Timer, IslandFeature.Music, IslandFeature.Stopwatch),

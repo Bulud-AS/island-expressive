@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackMathTest {
+    @Test fun seekNeedsANewPlaybackSampleNearTheTarget() {
+        assertFalse(PlaybackMath.seekConfirmed(30_000, 30_000, 100, 100))
+        assertFalse(PlaybackMath.seekConfirmed(20_000, 30_000, 101, 100))
+        assertFalse(PlaybackMath.seekConfirmed(-1, 0, 101, 100))
+        assertTrue(PlaybackMath.seekConfirmed(30_400, 30_000, 101, 100))
+    }
+
     @Test fun appleMusicCanSeekWithoutTheActionFlagOnAKnownTimeline() {
         assertTrue(PlaybackMath.canSeek(60_000, 15_000, false, true))
         assertTrue(PlaybackMath.canSeek(60_000, 0, false, true))

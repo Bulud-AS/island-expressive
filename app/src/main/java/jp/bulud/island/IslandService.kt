@@ -162,6 +162,8 @@ class IslandService : Service() {
             }
             if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
                 MusicListener.ensureConnected(this@IslandService)
+                if (action == Intent.ACTION_USER_PRESENT && !StatusBarControl.hasMediaBridge &&
+                    state.sourcePackage == MusicListener.AppleMusicPackage) LocalAdb.autoConnect(this@IslandService)
             }
             refreshDisplay(IslandBus.state.value)
         }
@@ -858,8 +860,12 @@ class IslandService : Service() {
         while (SystemClock.elapsedRealtime() < deadline) {
             delay(50L)
             val pb = controller.playbackState ?: continue
-            val currentPos = MusicListener.position(controller, IslandBus.state.value.duration, pb.position)
-            if (kotlin.math.abs(currentPos - targetPosition) <= 2_500L && pb.lastPositionUpdateTime >= beforeUpdatedAt) {
+            // MusicListener.position may still contain the optimistic slider target.
+            if (pb.position < 0) continue
+            val currentPos = SessionSelection.position(pb.position, pb.lastPositionUpdateTime,
+                SystemClock.elapsedRealtime(), pb.playbackSpeed, SessionSelection.playing(pb.state),
+                IslandBus.state.value.duration)
+            if (PlaybackMath.seekConfirmed(currentPos, targetPosition, pb.lastPositionUpdateTime, beforeUpdatedAt)) {
                 return true
             }
         }
@@ -878,21 +884,26 @@ class IslandService : Service() {
 
         val appleMusic = controller.packageName == MusicListener.AppleMusicPackage
         val beforeUpdatedAt = controller.playbackState?.lastPositionUpdateTime ?: 0L
-        val bridgeApplied = appleMusic && StatusBarControl.hasMediaBridge && mediaCommands.withLock {
-            if (!stillSelected()) return
+        suspend fun seekViaBridge(): Boolean = mediaCommands.withLock {
+            if (!stillSelected()) return@withLock false
             val sent = withContext(Dispatchers.IO) {
                 StatusBarControl.controlAppleMusic(controller.sessionToken, "seek", position)
             }
             sent && verifyExternalSeek(controller, position, beforeUpdatedAt)
         }
-        if (bridgeApplied) return
+        val startedWithBridge = appleMusic && StatusBarControl.hasMediaBridge
+        if (startedWithBridge && seekViaBridge()) return
+        if (appleMusic && !startedWithBridge && stillSelected()) LocalAdb.autoConnect(this)
         val sent = mediaCommands.withLock {
             if (!stillSelected()) return
             runCatching { controller.transportControls.seekTo(position) }.isSuccess
         }
-        if (!sent && stillSelected()) {
+        if (sent && (!appleMusic || verifyExternalSeek(controller, position, beforeUpdatedAt, 1_250L))) return
+        if (appleMusic && !startedWithBridge && StatusBarControl.hasMediaBridge && seekViaBridge()) return
+        if (stillSelected()) {
             MusicListener.clearExpectedSeek()
-            IslandBus.update { it.copy(message = localizedText(R.string.seek_send_failed)) }
+            val actual = MusicListener.position(controller, target.duration, target.position)
+            IslandBus.update { it.copy(position = actual, message = localizedText(R.string.seek_send_failed)) }
         }
     }
 
